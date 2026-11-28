@@ -51,7 +51,10 @@ func _run_sequence() -> void:
 	await wify.finished
 
 	await get_tree().create_timer(1.5).timeout
+	# Music continues through the ending, then fades out just before the menu.
+	var music_fade := _fade_out_mary_ending_music(2.0)
 	await _fade_to_black(1.0)
+	await music_fade
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	get_tree().change_scene_to_file("res://Scenes/MainManu(original).tscn")
 
@@ -69,3 +72,11 @@ func _fade_to_black(duration: float) -> void:
 	var tw := create_tween()
 	tw.tween_property(_fade, "color:a", 1.0, duration)
 	await tw.finished
+
+
+func _fade_out_mary_ending_music(duration: float) -> Signal:
+	var music := get_tree().get_first_node_in_group("mary_ending_music") as MaryEndingMusic
+	if music == null:
+		return get_tree().create_timer(0.0).timeout
+	music.fade_out_and_stop(duration)
+	return music.fade_finished

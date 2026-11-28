@@ -20,6 +20,8 @@ const CREDITS_LINES := [
 	"Press Esc to return",
 ]
 
+const LEVEL_COVER_SCRIPT := preload("res://Scripts/level_cover.gd")
+
 @onready var monster_intro = $MonsterIntro
 
 @onready var _buttons: Array[Button] = [
@@ -32,18 +34,20 @@ const CREDITS_LINES := [
 var _settings_overlay: Control
 var _credits_overlay: Control
 var _sensitivity_slider: HSlider
+var _smoothing_slider: HSlider
 var _music: AudioStreamPlayer
+
+var _fade_layer: CanvasLayer
+var _fade_rect: ColorRect
+var _scene_load_path := ""
 
 
 func _ready():
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	get_tree().paused = false
 	_music = AudioStreamPlayer.new()
-	var stream := AudioStreamWAV.new()
-	stream = preload("res://Sounds/Theme/remnant_theme.wav")
-	stream.loop_mode = AudioStreamWAV.LOOP_PINGPONG
-	stream.loop_begin = 0
-	stream.loop_end = stream.get_length() * 44100  # sample count not seconds
+	var stream: AudioStreamOggVorbis = preload("res://Sounds/Theme/remnant_dread_loop.ogg")
+	stream.loop = true
 	_music.stream = stream
 	_music.volume_db = GameState.music_volume
 	_music.bus = "Master"
@@ -85,8 +89,83 @@ func _start_new_game():
 		_music.stop()
 	monster_intro.play_scream()
 	$Intro.play("intro")
-	await get_tree().create_timer(3).timeout
-	get_tree().change_scene_to_file(GameState.GAME_SCENE)
+
+	# Start loading the world while the scream plays, then fade to black over
+	# the last 0.35 s of the existing 3 s delay. The cover installed afterward
+	# lives on the root, so it survives the scene change with no grey frame.
+	_build_fade_overlay()
+	_begin_threaded_load(GameState.GAME_SCENE)
+	await get_tree().create_timer(2.85).timeout
+	await _fade_to_black(0.3)
+	_install_persistent_cover()
+
+	var packed := await _await_loaded_scene()
+	if packed:
+		get_tree().change_scene_to_packed(packed)
+	else:
+		get_tree().change_scene_to_file(GameState.GAME_SCENE)
+
+
+# Full-screen black fade owned by the menu, above every other canvas layer.
+func _build_fade_overlay() -> void:
+	_fade_layer = CanvasLayer.new()
+	_fade_layer.name = "MenuFade"
+	_fade_layer.layer = 120
+	_fade_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_fade_layer)
+
+	_fade_rect = ColorRect.new()
+	_fade_rect.name = "Fade"
+	_fade_rect.color = Color(0, 0, 0, 0)
+	_fade_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fade_layer.add_child(_fade_rect)
+	_fade_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+
+func _fade_to_black(duration: float) -> void:
+	var tw := create_tween()
+	tw.tween_property(_fade_rect, "color:a", 1.0, duration) \
+		.set_ease(Tween.EASE_IN_OUT).set_trans(Tween.TRANS_SINE)
+	await tw.finished
+
+
+# Hands the black screen from the menu-owned fade to a cover parented to the
+# root. The world manager reuses this same node instead of creating its own.
+func _install_persistent_cover() -> void:
+	if get_tree().get_first_node_in_group("level_cover") == null:
+		var cover := LEVEL_COVER_SCRIPT.new()
+		cover.name = "LevelCover"
+		get_tree().root.add_child(cover)
+
+	if is_instance_valid(_fade_layer):
+		if _fade_layer.get_parent():
+			_fade_layer.get_parent().remove_child(_fade_layer)
+		_fade_layer.queue_free()
+		_fade_layer = null
+		_fade_rect = null
+
+
+func _begin_threaded_load(path: String) -> void:
+	_scene_load_path = path
+	if ResourceLoader.load_threaded_request(path, "PackedScene") != OK:
+		_scene_load_path = ""
+
+
+# Polls the background load. Returns null if it failed, so the caller can fall
+# back to a normal scene change (still behind the black fade).
+func _await_loaded_scene() -> PackedScene:
+	if _scene_load_path.is_empty():
+		return null
+	while true:
+		var status := ResourceLoader.load_threaded_get_status(_scene_load_path)
+		match status:
+			ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+				await get_tree().process_frame
+			ResourceLoader.THREAD_LOAD_LOADED:
+				return ResourceLoader.load_threaded_get(_scene_load_path) as PackedScene
+			_:
+				return null
+	return null
 
 
 func _on_button_mouse_entered(button: Button):
@@ -99,6 +178,10 @@ func _on_button_mouse_exited(button: Button):
 
 func _on_sensitivity_changed(value: float):
 	GameState.mouse_sensitivity = value
+
+
+func _on_camera_smoothing_changed(value: float):
+	GameState.camera_smoothing = value
 
 
 func _on_music_volume_changed(value: float) -> void:
@@ -154,6 +237,20 @@ func _build_settings_overlay() -> Control:
 	_sensitivity_slider.custom_minimum_size = Vector2(300, 0)
 	_sensitivity_slider.value_changed.connect(_on_sensitivity_changed)
 	vbox.add_child(_sensitivity_slider)
+
+	var smoothing_label := _make_title_label("CAMERA SMOOTHING")
+	smoothing_label.add_theme_font_size_override("font_size", 20)
+	vbox.add_child(smoothing_label)
+
+	_smoothing_slider = HSlider.new()
+	_smoothing_slider.name = "CameraSmoothingSlider"
+	_smoothing_slider.min_value = 0.0
+	_smoothing_slider.max_value = 1.0
+	_smoothing_slider.step = 0.05
+	_smoothing_slider.value = GameState.camera_smoothing
+	_smoothing_slider.custom_minimum_size = Vector2(300, 0)
+	_smoothing_slider.value_changed.connect(_on_camera_smoothing_changed)
+	vbox.add_child(_smoothing_slider)
 
 	var music_label := _make_title_label("MUSIC VOLUME")
 	music_label.add_theme_font_size_override("font_size", 20)

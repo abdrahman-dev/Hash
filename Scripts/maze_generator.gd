@@ -11,7 +11,7 @@ extends Node3D
 @export var floor_material: StandardMaterial3D
 @export var ceiling_material: StandardMaterial3D
 
-@export var ceiling_height: float = 4.5
+@export var ceiling_height: float = 6
 
 @export var bone_scene: PackedScene
 @export var bone_count: int = 6

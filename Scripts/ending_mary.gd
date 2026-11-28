@@ -47,6 +47,11 @@ func _ready():
 		queue_free()
 		return
 
+	# Start the corridor theme as soon as the Mary corridor loads. The name
+	# puzzle later calls the same method again, which is safely ignored.
+	if _player.has_method("start_mary_ending_music"):
+		_player.call("start_mary_ending_music")
+
 	_player.set("_flashlight_on", false)
 	_flashlight = _player.get("flashlight") as SpotLight3D
 	if _flashlight == null:

@@ -12,6 +12,7 @@ var _busy: bool = false
 var _open: bool = false
 
 var _sensitivity_slider: HSlider
+var _smoothing_slider: HSlider
 
 
 func _ready():
@@ -202,6 +203,19 @@ func _show_settings():
 	_sensitivity_slider.value_changed.connect(_on_sensitivity_changed)
 	vbox.add_child(_sensitivity_slider)
 
+	var smoothing_label := _make_title_label("CAMERA SMOOTHING", 20)
+	vbox.add_child(smoothing_label)
+
+	_smoothing_slider = HSlider.new()
+	_smoothing_slider.name = "CameraSmoothingSlider"
+	_smoothing_slider.min_value = 0.0
+	_smoothing_slider.max_value = 1.0
+	_smoothing_slider.step = 0.05
+	_smoothing_slider.value = GameState.camera_smoothing
+	_smoothing_slider.custom_minimum_size = Vector2(300, 0)
+	_smoothing_slider.value_changed.connect(_on_camera_smoothing_changed)
+	vbox.add_child(_smoothing_slider)
+
 	var music_label := _make_title_label("MUSIC VOLUME", 20)
 	vbox.add_child(music_label)
 
@@ -223,6 +237,10 @@ func _show_settings():
 
 func _on_sensitivity_changed(value: float):
 	GameState.mouse_sensitivity = value
+
+
+func _on_camera_smoothing_changed(value: float):
+	GameState.camera_smoothing = value
 
 
 func _on_music_volume_changed(value: float) -> void:

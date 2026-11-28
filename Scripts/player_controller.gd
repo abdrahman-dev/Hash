@@ -5,17 +5,20 @@ signal noise_changed(value: float)
 signal stamina_changed(current: float, max: float)
 signal damage_completed
 
+const LOOK_PITCH_LIMIT_DEG: float = 80.0
+
 
 @export var mouse_sensitivity: float = 0.15
+@export var camera_smoothing_speed: float = 30.0
 
-@export var walk_speed: float = 2.8
-@export var run_speed: float = 5.2
+@export var walk_speed: float = 2.9
+@export var run_speed: float = 5.3
 @export var acceleration: float = 20.0
 @export var deceleration: float = 24.0
 @export var turn_boost: float = 2.2  # how much snappier a sharp direction change reacts vs a straight speed-up
 
 @export var bob_frequency_walk: float = 9.5
-@export var bob_frequency_run: float = 14.0
+@export var bob_frequency_run: float = 12.0
 @export var bob_amplitude: float = 0.055
 
 @export var max_stamina: float = 100.0
@@ -49,9 +52,10 @@ signal damage_completed
 @export var damage_effect_duration: float = 0.4
 
 # --- flashlight wear ---
-@export var flicker_start_time: float = 180.0
-@export var flicker_max_time: float = 360.0
-@export var recovery_off_time: float = 20.0
+@export var warning_time: float = 100.0
+@export var flicker_start_time: float = 120.0
+@export var flicker_max_time: float = 320.0
+@export var recovery_off_time: float = 15.0
 @export var min_brightness: float = 0.35
 @export var base_dim_amount: float = 0.15
 
@@ -105,6 +109,10 @@ var _flicker_next_time: float = 0.0
 var _flashlight_audio_base_volume: float = 0.0
 var _flashlight_quiet_click: bool = false
 
+# One-time battery warning, timed from when the intro hands control to the player.
+var _flashlight_warning_time: float = 0.0
+var _flashlight_warning_shown: bool = false
+
 var interact_prompt: Label
 var interact_note: Node3D = null
 var _reading_ui: Control = null
@@ -131,6 +139,7 @@ const MAX_STABS: int = 3
 const CUT_SOUND_FALLBACK := "res://Sounds/hurt.mp3"
 const MARY_RESTART_SCENE := "res://Scenes/world.tscn"
 const MARY_ENDING_SCENE := "res://Scenes/ending.tscn"
+const MARY_ENDING_MUSIC_SCRIPT := preload("res://Scripts/mary_ending_music.gd")
 const DOOR_SOUND_PATHS := [
 	"res://Sounds/Door/CreakDoor.mp3",
 	"res://Sounds/door_open.mp3",
@@ -166,6 +175,10 @@ var _lean_current: float = 0.0
 var _was_on_floor: bool = true
 var _landing_bounce: float = 0.0
 
+# Optional smoothed look: input moves these targets, _process eases the camera.
+var _look_target_yaw: float = 0.0
+var _look_target_pitch: float = 0.0
+
 # --- fake ambient scare director ---
 const SCARE_IGNORED_NAMES := ["Walking", "Breathing", "Heartbeat", "RitualHum", "Footsteps"]
 const SCARE_QUIET_TIME: float = 45.0
@@ -197,9 +210,14 @@ const HEARTBEAT_PITCH_CLOSE: float = 1.25
 func _ready():
 	add_to_group("player")
 	_ensure_child_nodes()
+	if not has_node("MotionBlur"):
+		var motion_blur := preload("res://Scripts/motion_blur.gd").new()
+		motion_blur.name = "MotionBlur"
+		add_child(motion_blur)
 	_setup_input_actions()
 	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 	_pivot_initial_pos = camera_pivot.position
+	_sync_look_targets()
 	_fov_default = camera.fov
 	_spawn_transform = global_transform
 	_was_on_floor = is_on_floor()
@@ -267,7 +285,7 @@ func _ensure_child_nodes():
 	else:
 		flashlight = $CameraPivot/Camera3D/SpotLight3D
 		# Reparent the flashlight onto the runtime viewpoint camera so the beam
-		# inherits the exact view transform (look, bob, lean, sway, shake).
+		# inherits the exact view transform (look, bob, lean, shake).
 		if flashlight.get_parent() != camera:
 			var flashlight_transform := flashlight.transform
 			var old_parent := flashlight.get_parent()
@@ -337,9 +355,52 @@ func _input(event: InputEvent):
 		return
 	if event is InputEventMouseMotion and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
 		var sensitivity := mouse_sensitivity * GameState.mouse_sensitivity
-		rotate_y(deg_to_rad(-event.relative.x * sensitivity))
-		camera_pivot.rotate_x(deg_to_rad(-event.relative.y * sensitivity))
-		camera_pivot.rotation.x = clamp(camera_pivot.rotation.x, deg_to_rad(-80), deg_to_rad(80))
+		var yaw_delta := deg_to_rad(-event.relative.x * sensitivity)
+		var pitch_delta := deg_to_rad(-event.relative.y * sensitivity)
+		if GameState.camera_smoothing <= 0.0:
+			# Original instant-look path when smoothing is turned off.
+			rotate_y(yaw_delta)
+			_apply_pitch_delta(pitch_delta)
+			_sync_look_targets()
+		else:
+			_look_target_yaw = wrapf(_look_target_yaw + yaw_delta, -PI, PI)
+			_look_target_pitch = clamp(
+				_look_target_pitch + pitch_delta,
+				-deg_to_rad(LOOK_PITCH_LIMIT_DEG),
+				deg_to_rad(LOOK_PITCH_LIMIT_DEG)
+			)
+
+
+func _apply_pitch_delta(delta: float) -> void:
+	camera_pivot.rotate_x(delta)
+	camera_pivot.rotation.x = clamp(
+		camera_pivot.rotation.x,
+		-deg_to_rad(LOOK_PITCH_LIMIT_DEG),
+		deg_to_rad(LOOK_PITCH_LIMIT_DEG)
+	)
+
+
+func _sync_look_targets() -> void:
+	_look_target_yaw = rotation.y
+	_look_target_pitch = clamp(
+		camera_pivot.rotation.x,
+		-deg_to_rad(LOOK_PITCH_LIMIT_DEG),
+		deg_to_rad(LOOK_PITCH_LIMIT_DEG)
+	)
+
+
+func _update_camera_smoothing(delta: float) -> void:
+	if GameState.camera_smoothing <= 0.0:
+		return
+	# The intro, ending, death and debug UI move the view directly. Follow them
+	# while locked so control returning never snaps to an old look target.
+	if _control_locked or _death_active or get_tree().paused:
+		_sync_look_targets()
+		return
+
+	var weight := 1.0 - exp(-maxf(camera_smoothing_speed, 0.0) * GameState.camera_smoothing * delta)
+	rotation.y = lerp_angle(rotation.y, _look_target_yaw, weight)
+	camera_pivot.rotation.x = lerp(camera_pivot.rotation.x, _look_target_pitch, weight)
 
 
 func _unhandled_input(event: InputEvent):
@@ -589,7 +650,8 @@ func _on_mary_name_correct() -> void:
 		return
 
 	_begin_ending_fade(2.0)
-	_fade_out_ambient_audio(2.0)
+	_fade_out_ambient_audio(1.5)
+	start_mary_ending_music()
 	var door_audio := _play_door_sound()
 
 	await get_tree().create_timer(2.0).timeout
@@ -619,6 +681,24 @@ func _begin_ending_fade(duration: float) -> CanvasLayer:
 	var tw := cl.create_tween()
 	tw.tween_property(rect, "color:a", 1.0, duration)
 	return cl
+
+
+func start_mary_ending_music() -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	var music := tree.get_first_node_in_group("mary_ending_music") as MaryEndingMusic
+	if music == null:
+		music = MARY_ENDING_MUSIC_SCRIPT.new() as MaryEndingMusic
+		if music == null:
+			push_error("player_controller: could not create MaryEndingMusic")
+			return
+		music.name = "MaryEndingMusic"
+		# Root-level so the track survives the change into ending.tscn.
+		tree.root.add_child(music)
+	if not is_instance_valid(music):
+		return
+	music.start_music()
 
 
 func _play_door_sound() -> AudioStreamPlayer:
@@ -655,6 +735,9 @@ func _fade_out_ambient_audio(duration: float) -> void:
 
 func _collect_ambient_audio(node: Node, players: Array[Node]) -> void:
 	for child in node.get_children():
+		# The ending theme uses its own group; old music fading must never mute it.
+		if child.is_in_group("mary_ending_music"):
+			continue
 		if child is AudioStreamPlayer or child is AudioStreamPlayer2D or child is AudioStreamPlayer3D:
 			var label := String(child.name).to_lower()
 			if "music" in label or "ambian" in label or "ambient" in label or "theme" in label or "hum" in label:
@@ -819,7 +902,9 @@ func _notification(what: int):
 
 
 func _process(delta: float):
+	_update_camera_smoothing(delta)
 	_update_flashlight_flicker(delta)
+	_update_flashlight_warning(delta)
 
 
 # Wear-out model for the flashlight. The usage counter only advances while the
@@ -862,6 +947,96 @@ func _update_flashlight_flicker(delta: float):
 
 	_smooth_flashlight_energy(delta)
 	_update_flashlight_range()
+
+
+# Counts only hands-on gameplay. The intro, pause menu and death sequence all
+# lock the controls or pause the tree, so none of them advance this timer.
+func _update_flashlight_warning(delta: float) -> void:
+	if _flashlight_warning_shown or warning_time <= 0.0:
+		return
+	if _control_locked or _death_active or get_tree().paused:
+		return
+
+	_flashlight_warning_time += delta
+	if _flashlight_warning_time < warning_time:
+		return
+	# Keep trying on later frames if a story/final-hunt message owns the screen.
+	if _flashlight_warning_blocked():
+		return
+
+	_flashlight_warning_shown = true
+	_show_flashlight_warning()
+
+
+func _flashlight_warning_blocked() -> bool:
+	var tree := get_tree()
+	if tree == null or tree.current_scene == null:
+		return true
+	# Both the Mary corridor and the ending are separate scenes; their names
+	# carry "ending" ("endingmary.tscn" included).
+	var scene_id := (tree.current_scene.scene_file_path + " " + tree.current_scene.name).to_lower()
+	if "ending" in scene_id:
+		return true
+	if _mary_ui_open or _mary_puzzle_finished:
+		return true
+
+	var gameui := get_node_or_null("GameUI") as CanvasLayer
+	if gameui == null:
+		return false
+	for node_name in ["FinalHuntMessageAnchor", "FinalHuntMessageCenter", "IntroText"]:
+		var message := gameui.get_node_or_null(node_name) as CanvasItem
+		if message != null and message.visible:
+			return true
+	return false
+
+
+func _show_flashlight_warning() -> void:
+	var gameui := get_node_or_null("GameUI") as CanvasLayer
+	if gameui == null:
+		return
+
+	var anchor := Control.new()
+	anchor.name = "FlashlightWarningAnchor"
+	anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	anchor.anchor_left = 0.5
+	anchor.anchor_top = 0.65
+	anchor.anchor_right = 0.5
+	anchor.anchor_bottom = 0.65
+	anchor.offset_left = -320.0
+	anchor.offset_top = -30.0
+	anchor.offset_right = 320.0
+	anchor.offset_bottom = 30.0
+	gameui.add_child(anchor)
+
+	var center := CenterContainer.new()
+	center.name = "FlashlightWarningCenter"
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	anchor.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var label := Label.new()
+	label.name = "FlashlightWarning"
+	label.text = "The batteries are growing weak.\nI should turn it off for a while."
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.add_theme_font_override("font", preload("res://Fonts/IMFellEnglish-Regular.ttf"))
+	label.add_theme_font_size_override("font_size", 24)
+	label.add_theme_color_override("font_color", Color(0.62, 0.62, 0.62))
+	label.modulate.a = 0.0
+	center.add_child(label)
+
+	var tw := create_tween()
+	tw.tween_property(label, "modulate:a", 1.0, 0.5)
+	tw.tween_interval(3.5)
+	tw.tween_property(label, "modulate:a", 0.0, 1.0)
+	tw.tween_callback(func():
+		if is_instance_valid(anchor):
+			anchor.queue_free()
+	)
+
+	# Reuse the existing quiet flashlight click; _play_flicker_click() restores
+	# the normal click volume when it finishes.
+	_play_flicker_click()
 
 
 # Resting brightness dims from 100% to (1 - base_dim_amount) over the first
@@ -1328,6 +1503,7 @@ func respawn():
 
 	camera_pivot.rotation = Vector3.ZERO
 	camera_pivot.position = _pivot_initial_pos
+	_sync_look_targets()
 
 	# Safety net: if the death rig could not reattach the camera, bring it home
 	# here so the view is always restored before gameplay resumes.

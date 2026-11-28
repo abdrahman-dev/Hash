@@ -54,7 +54,6 @@ environment = SubResource("Environment_ikia7")
 
 [node name="Player" parent="." unique_id=801813319 instance=ExtResource("1_a02cp")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.37300038, 0)
-stamina_drain_rate = 20.0
 
 [node name="Maze" type="Node3D" parent="." unique_id=909773917]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -23.03897, -1.1423073, -4.5723042)
@@ -63,7 +62,6 @@ cell_size = 4.5
 wall_material = SubResource("StandardMaterial3D_5a7ea")
 floor_material = SubResource("StandardMaterial3D_go701")
 ceiling_material = SubResource("StandardMaterial3D_5ukr8")
-ceiling_height = 6.0
 bone_scene = ExtResource("8_k7acu")
 altar_scene = ExtResource("8_5v1tr")
 book_min_graph_dist = 3

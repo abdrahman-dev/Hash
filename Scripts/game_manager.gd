@@ -6,6 +6,8 @@ signal lives_changed(current: int)
 signal player_died
 signal final_hunt_started
 
+const LEVEL_COVER_SCRIPT := preload("res://Scripts/level_cover.gd")
+
 @export var total_books: int = 6
 @export var max_lives: int = 3
 @export var final_hunt_duration: float = 60.0
@@ -21,27 +23,89 @@ var _final_hunt_timer: Timer
 var _final_hunt_countdown_label: Label
 var _final_hunt_message_anchor: Control
 var _music: AudioStreamPlayer
+var _level_cover = null
+var _level_cover_active: bool = false
 
 
 func _ready():
 	GameState.max_lives = max_lives
 	_current_lives = GameState.lives
 	_music = AudioStreamPlayer.new()
-	var stream := AudioStreamWAV.new()
-	stream = preload("res://Sounds/Theme/remnant_theme.wav")
-	stream.loop_mode = AudioStreamWAV.LOOP_PINGPONG
-	stream.loop_begin = 0
-	stream.loop_end = stream.get_length() * 44100  # sample count not seconds
+	var stream: AudioStreamOggVorbis = preload("res://Sounds/Theme/remnant_dread_loop.ogg")
+	stream.loop = true
 	_music.stream = stream
 	_music.volume_db = GameState.music_volume
 	_music.bus = "Master"
 	_music.add_to_group("bg_music")
 	add_child(_music)
 	_music.play()
+	# The cover exists before the first frame is drawn, so the grey, half-built
+	# maze is never visible. It only runs on a fresh scene load; respawning
+	# after death happens in-place and never recreates it.
+	_start_level_cover()
 	call_deferred("_wire_monster")
 	call_deferred("_update_lives_ui")
 	call_deferred("_update_book_ui")
 	add_child(preload("res://Scripts/debug_menu.gd").new() as Node)  # DEBUG_HOOK
+
+
+# Holds a black cover over the freshly loaded world until the maze and the
+# monster navigation are ready, keeps controls locked and the monster dormant,
+# then fades the cover out and lets intro_controller begin.
+func _start_level_cover() -> void:
+	if _level_cover_active:
+		return
+	_level_cover_active = true
+
+	# A cover handed over by the menu is already parented to the root and in
+	# "level_cover". Reuse it; only make our own when world.tscn runs alone.
+	var existing_cover := get_tree().get_first_node_in_group("level_cover")
+	if existing_cover:
+		_level_cover = existing_cover
+	else:
+		_level_cover = LEVEL_COVER_SCRIPT.new()
+		add_child(_level_cover)
+
+	var player := get_node_or_null("Player")
+	if player:
+		player.set("_control_locked", true)
+
+	var monster := get_node_or_null("Monster")
+	var monster_footsteps: AudioStreamPlayer3D = null
+	if monster:
+		monster_footsteps = monster.get_node_or_null("Footsteps") as AudioStreamPlayer3D
+		if monster_footsteps:
+			# Audio playback is not stopped by process_mode; keep the looping
+			# footsteps silent while the monster is dormant.
+			monster_footsteps.volume_db = -80.0
+		monster.process_mode = Node.PROCESS_MODE_DISABLED
+
+	# _wire_monster() is deferred from _ready(). Six rendered frames let the
+	# generated maze and its AStar graph settle and guarantee the cover has
+	# actually been drawn. Also hold until the player's camera is current.
+	var min_cover_time := get_tree().create_timer(0.35)
+	for _i in 6:
+		await get_tree().process_frame
+
+	var camera: Camera3D = null
+	if player:
+		camera = player.get("camera") as Camera3D
+	var camera_wait_frames := 0
+	while player != null and (camera == null or not camera.current):
+		await get_tree().process_frame
+		camera = player.get("camera") as Camera3D
+		camera_wait_frames += 1
+		if camera_wait_frames >= 120:
+			break
+	await min_cover_time.timeout
+
+	if is_instance_valid(_level_cover):
+		await _level_cover.fade_out(0.5)
+	_level_cover_active = false
+
+	if is_instance_valid(monster):
+		monster.process_mode = Node.PROCESS_MODE_INHERIT
+
 
 
 # The monster kills in one touch. Death begins immediately — at the same

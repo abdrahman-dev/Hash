@@ -41,6 +41,7 @@ var _label: Label
 var _camera_tween: Tween
 
 var _camera_resolved := false
+var _camera_rise_started := false
 var _normal_camera_position := Vector3.ZERO
 var _normal_camera_rotation := Vector3.ZERO
 
@@ -94,11 +95,30 @@ func _build_label():
 	_label.grow_vertical = Control.GROW_DIRECTION_BOTH
 
 
+# The game manager covers the freshly loaded world with a black layer while the
+# maze generates. Freeze the intro (and its camera rise) until that cover has
+# finished fading out; it joins "level_cover_done" when the fade is complete.
+func _level_cover_blocks_intro() -> bool:
+	if get_tree().get_first_node_in_group("level_cover_done") != null:
+		return false
+	return get_tree().get_first_node_in_group("level_cover") != null
+
+
+
 func _process(delta: float):
 	if not _camera_resolved:
 		_resolve_camera()
 		if not _camera_resolved:
 			return
+
+	# Pose the camera at the intro start (lowered and pitched down) while the
+	# world cover is still black, but hold the rise until the cover has fully
+	# faded so the reveal does not snap.
+	if _level_cover_blocks_intro():
+		return
+
+	if not _camera_rise_started:
+		_start_camera_rise()
 
 	match _phase:
 		Phase.CAMERA:
@@ -128,15 +148,20 @@ func _resolve_camera():
 		return
 	_camera = cam
 	_camera_resolved = true
-	_start_camera()
+	_prepare_camera()
 
 
-func _start_camera():
+# Places the camera at the intro's starting pose without starting the rise.
+# Called while the world cover is still black; the rise begins after the fade.
+func _prepare_camera():
 	_normal_camera_position = _camera.position
 	_normal_camera_rotation = _camera.rotation
 	_camera.position = _normal_camera_position + Vector3(0.0, -CAMERA_START_LOWER, 0.0)
 	_camera.rotation = _normal_camera_rotation + Vector3(deg_to_rad(CAMERA_START_PITCH_DEG), 0.0, 0.0)
 
+
+func _start_camera_rise():
+	_camera_rise_started = true
 	_camera_tween = create_tween()
 	_camera_tween.set_parallel(true)
 	_camera_tween.tween_property(_camera, "position:y", _normal_camera_position.y, RISE_DURATION) \
