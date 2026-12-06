@@ -52,6 +52,14 @@ var _table_hint_area: Area3D
 var _table_hint_shown := false
 var _player_in_table_hint := false
 
+# Audio-synced typing (Ticktone), with the old char timer as fallback.
+# Preloaded directly so it does not depend on the global class cache.
+const DialogueTyperScript := preload("res://Scripts/dialogue_typer.gd")
+
+var _typer: DialogueTyperScript
+var _use_typer := false
+var _typer_waiting := false
+
 
 func _ready():
 	_player = get_tree().get_first_node_in_group("player") as CharacterBody3D
@@ -96,6 +104,8 @@ func _ready():
 	if _typing_sound:
 		_typing_sound.volume_db = TYPING_VOLUME_DB
 		_disable_stream_loop(_typing_sound)
+	var ticktone: Variant = _player.get("use_ticktone_dialogue")
+	_use_typer = true if ticktone == null else bool(ticktone)
 
 	_ui_layer = CanvasLayer.new()
 	_ui_layer.name = "UI"
@@ -163,6 +173,12 @@ func _begin_typing():
 	_char_index = 0
 	_char_timer = 0.0
 	_hold_timer = 0.0
+	_typer_waiting = false
+	if _use_typer and _dialog_label:
+		_typer = DialogueTyperScript.new()
+		add_child(_typer)
+		var bus: StringName = _typing_sound.bus if _typing_sound else &"Master"
+		_typer.setup(_dialog_label, bus, TYPING_VOLUME_DB)
 	_show_current_line()
 
 
@@ -186,6 +202,9 @@ func _process(delta: float):
 
 
 func _process_typing(delta: float):
+	if _use_typer:
+		_process_typing_audio(delta)
+		return
 	if _line_index >= LINES.size():
 		return
 
@@ -208,6 +227,29 @@ func _process_typing(delta: float):
 		if _hold_timer >= LINE_HOLD:
 			_hold_timer = 0.0
 			_phase = Phase.LINE_FADE
+
+
+func _process_typing_audio(delta: float):
+	if _typer == null or _dialog_label == null:
+		_use_typer = false
+		return
+	if _typer.is_running():
+		return
+	if _typer_waiting:
+		_hold_timer += delta
+		if _hold_timer >= LINE_HOLD:
+			_hold_timer = 0.0
+			_typer_waiting = false
+			_phase = Phase.LINE_FADE
+		return
+	if _line_index >= LINES.size():
+		_finish_sequence()
+		return
+	var line := LINES[_line_index]
+	if not _typer.start(line, float(line.length()) * CHAR_DELAY):
+		_use_typer = false
+		return
+	_typer_waiting = true
 
 
 func _fade_out_current_line():
@@ -315,6 +357,8 @@ func _hide_game_ui():
 
 func _finish_sequence():
 	_phase = Phase.DONE
+	if _typer:
+		_typer.stop(true)
 	if _typing_sound and _typing_sound.playing:
 		_typing_sound.stop()
 	if _dialog_label:

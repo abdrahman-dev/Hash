@@ -1,0 +1,15 @@
+{
+  "intro_01": "Where am I...?",
+  "intro_02": "My head hurts...",
+  "intro_03": "What happened...?",
+  "intro_04": "Wait.",
+  "intro_05": "The book...",
+  "intro_06": "Did it actually work?",
+  "intro_07": "I need to find the curses.",
+  "mary_01": "This place...",
+  "mary_02": "I know this corridor.",
+  "mary_03": "She was here.",
+  "msg_flashlight": "The batteries are growing weak.\nI should turn it off for a while.",
+  "msg_table_hint": "Use the knife. Then write her name.",
+  "altar_hint": "COLLECT ALL 6 CURSED BOOKS FIRST"
+}

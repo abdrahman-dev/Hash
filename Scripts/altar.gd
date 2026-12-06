@@ -14,6 +14,9 @@ var _ritual_active: bool = false
 var _ritual_completed: bool = false
 var _ritual_time: float = 0.0
 var _hint_active: bool = false
+const DialogueTyperScript := preload("res://Scripts/dialogue_typer.gd")
+
+var _hint_typer: DialogueTyperScript
 
 
 func _ready():
@@ -203,6 +206,17 @@ func _show_hint():
 	if ui_shader:
 		game_ui.move_child(anchor, ui_shader.get_index())
 
+	if _use_ticktone_dialogue():
+		_hint_typer = DialogueTyperScript.new()
+		add_child(_hint_typer)
+		_hint_typer.setup(label, &"Master", -12.0)
+		if _hint_typer.start(label.text, hint_display_time):
+			label.modulate.a = 1.0
+			_hint_typer.finished.connect(_on_hint_typed.bind(anchor, label), CONNECT_ONE_SHOT)
+			return
+		_hint_typer.queue_free()
+		_hint_typer = null
+
 	var tw := create_tween()
 	tw.tween_property(label, "modulate:a", 1.0, 0.25)
 	tw.tween_interval(hint_display_time)
@@ -212,6 +226,30 @@ func _show_hint():
 		if is_instance_valid(anchor):
 			anchor.queue_free()
 	)
+
+
+func _on_hint_typed(anchor: Control, label: Label) -> void:
+	if _hint_typer and is_instance_valid(_hint_typer):
+		_hint_typer.queue_free()
+	_hint_typer = null
+	if not is_instance_valid(label):
+		_hint_active = false
+		return
+	var tw := create_tween()
+	tw.tween_interval(hint_display_time)
+	tw.tween_property(label, "modulate:a", 0.0, 0.5)
+	tw.tween_callback(func():
+		_hint_active = false
+		if is_instance_valid(anchor):
+			anchor.queue_free()
+	)
+
+
+func _use_ticktone_dialogue() -> bool:
+	if _player == null:
+		return true
+	var value = _player.get("use_ticktone_dialogue")
+	return true if value == null else bool(value)
 
 
 func _show_victory():
