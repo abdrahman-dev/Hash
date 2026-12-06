@@ -8,7 +8,8 @@ signal chase_started
 signal chase_ended
 signal player_caught
 
-const SCREAM_FADE_DURATION := 0.6
+const SCREAM_FADE_DB := -40.0
+const SCREAM_AUDIO_HOLDER := "MonsterScreamAudio"
 
 const DIFFICULTY_TABLE: Array[Dictionary] = [
 	{},
@@ -32,6 +33,7 @@ const DIFFICULTY_TABLE: Array[Dictionary] = [
 @export var rotation_speed: float = 8.0
 
 @export var catch_range: float = 1.9
+@export var scream_fade_out: float = 2.5
 
 @export var anim_idle: String = "idle"
 @export var anim_walk: String = "walk"
@@ -83,13 +85,12 @@ var _current_scream_idx: int = -1
 var _scream_history: Array[int] = []
 var _scream_rng: RandomNumberGenerator
 var _footstep_audio: AudioStreamPlayer3D
+var _scream_audio_active: bool = false
+var _scream_audio_player: AudioStreamPlayer3D
+var _scream_fade_tween: Tween
 
 var _spawn_transform: Transform3D
 var _final_hunt_active: bool = false
-
-var debug_ignore_player: bool = false  # DEBUG_HOOK
-var debug_no_catch: bool = false  # DEBUG_HOOK
-var debug_speed_scale: float = 1.0  # DEBUG_HOOK
 
 
 func _ready():
@@ -190,22 +191,18 @@ func _update_animation(h_speed: float):
 
 func _on_anim_finished(anim_name: String):
 	if anim_name == anim_scream:
+		# Only the animation is done. The scream clip is longer and fades out
+		# on its own; never stop the audio just because the animation ended.
 		_scream_active = false
-		if _current_scream_idx >= 0:
-			_scream_players[_current_scream_idx].stop()
+		_last_anim = ""
 
 
 func _end_scream():
-	if not _scream_active:
-		return
+	var was_scream_active := _scream_active
 	_scream_active = false
-	if _current_scream_idx >= 0 and _current_scream_idx < _scream_players.size():
-		var p := _scream_players[_current_scream_idx]
-		if p:
-			p.stop()
-	_current_scream_idx = -1
-	if _active_player:
+	if was_scream_active and _active_player:
 		_active_player.stop()
+	_fade_out_scream_audio(scream_fade_out)
 
 
 func _setup_rotation():
@@ -253,10 +250,87 @@ func _play_random_scream():
 	while _scream_history.size() > 2:
 		_scream_history.pop_front()
 	_current_scream_idx = idx
-	var player := _scream_players[idx]
-	player.pitch_scale = _scream_rng.randf_range(0.97, 1.03)
-	player.volume_db = 0.0
+	var template := _scream_players[idx]
+	if template == null or template.stream == null:
+		return
+
+	# Play a dedicated copy under a persistent root holder. It is no longer a
+	# child of the monster, so hiding/freeing the monster or changing scenes
+	# cannot cut the scream off.
+	var player := AudioStreamPlayer3D.new()
+	player.name = "ScreamAudio"
+	player.stream = template.stream
+	player.bus = template.bus
+	player.volume_db = template.volume_db
+	player.pitch_scale = template.pitch_scale * _scream_rng.randf_range(0.97, 1.03)
+	player.unit_size = maxf(template.unit_size, 20.0)
+	player.max_distance = maxf(template.max_distance, 200.0)
+	player.max_db = maxf(template.max_db, player.volume_db)
+	player.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
+	player.process_mode = Node.PROCESS_MODE_ALWAYS
+
+	var holder := _get_scream_audio_holder()
+	holder.add_child(player)
+	player.global_position = global_position + Vector3.UP * 1.4
 	player.play()
+
+	_scream_audio_player = player
+	_scream_audio_active = true
+	_start_scream_audio_tail(player)
+
+
+func _get_scream_audio_holder() -> Node3D:
+	var root := get_tree().root
+	var holder := root.get_node_or_null(SCREAM_AUDIO_HOLDER) as Node3D
+	if holder == null:
+		holder = Node3D.new()
+		holder.name = SCREAM_AUDIO_HOLDER
+		holder.process_mode = Node.PROCESS_MODE_ALWAYS
+		root.add_child(holder)
+	return holder
+
+
+func _start_scream_audio_tail(player: AudioStreamPlayer3D) -> void:
+	var clip_length := _scream_clip_length(player)
+	var rate := maxf(0.01, player.pitch_scale)
+	var wall_length := clip_length / rate
+	var fade := clampf(scream_fade_out, 0.05, wall_length)
+	var delay := maxf(0.0, wall_length - fade)
+	var target := minf(SCREAM_FADE_DB, player.volume_db - 0.1)
+	var tween := player.create_tween()
+	tween.tween_interval(delay)
+	tween.tween_property(player, "volume_db", target, fade).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	tween.tween_callback(player.queue_free)
+	_scream_fade_tween = tween
+
+
+func _fade_out_scream_audio(duration: float) -> void:
+	if not _scream_audio_active:
+		return
+	var player := _scream_audio_player
+	if not is_instance_valid(player):
+		_scream_audio_active = false
+		_scream_audio_player = null
+		_scream_fade_tween = null
+		return
+	if _scream_fade_tween and _scream_fade_tween.is_valid():
+		_scream_fade_tween.kill()
+	var rate := maxf(0.01, player.pitch_scale)
+	var remaining := maxf(0.0, (_scream_clip_length(player) - player.get_playback_position()) / rate)
+	var fade := maxf(0.05, minf(duration, remaining))
+	var target := minf(SCREAM_FADE_DB, player.volume_db - 0.1)
+	var tween := player.create_tween()
+	tween.tween_property(player, "volume_db", target, fade).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	tween.tween_callback(player.queue_free)
+	_scream_fade_tween = tween
+
+
+func _scream_clip_length(player: AudioStreamPlayer3D) -> float:
+	if player.stream:
+		var length := player.stream.get_length()
+		if length > 0.0:
+			return length
+	return maxf(scream_duration, scream_fade_out)
 
 
 func _update_monster_footsteps(_h_speed: float, delta: float):
@@ -380,8 +454,6 @@ func _setup_detection():
 func _on_detection_timeout():
 	if _caught_player:
 		return
-	if debug_ignore_player:  # DEBUG_HOOK
-		return  # DEBUG_HOOK
 	var player := get_node_or_null(target_player) as Node3D
 	if not player:
 		return
@@ -413,8 +485,6 @@ func _has_line_of_sight(player: Node3D) -> bool:
 # Catches the player when within catch_range with a clear line of sight,
 # so the monster never grabs through walls. Collision shapes stay untouched.
 func _check_player_contact():
-	if debug_ignore_player:  # DEBUG_HOOK
-		return  # DEBUG_HOOK
 	var player := get_node_or_null(target_player) as Node3D
 	if not player:
 		return
@@ -432,8 +502,6 @@ func _check_player_contact():
 # permanent final-hunt lock and freezes on an idle patrol animation until
 # reset_to_spawn() runs on respawn.
 func _catch_player():
-	if debug_ignore_player or debug_no_catch:  # DEBUG_HOOK
-		return  # DEBUG_HOOK
 	if _caught_player:
 		return
 	_caught_player = true
@@ -473,6 +541,13 @@ func _enter_hunting():
 func _start_scream():
 	if not _anim_players.has(anim_scream):
 		return
+	if _scream_active:
+		return
+	if _scream_audio_active:
+		if is_instance_valid(_scream_audio_player) and _scream_audio_player.playing:
+			return
+		_scream_audio_active = false
+		_scream_audio_player = null
 	_scream_active = true
 	_scream_elapsed = 0.0
 	var scream_player := _anim_players[anim_scream] as AnimationPlayer
@@ -537,12 +612,7 @@ func reset_to_spawn():
 	_time_since_last_seen = 0.0
 	_wander_pause_active = false
 
-	if _scream_active:
-		_scream_active = false
-		if _current_scream_idx >= 0 and _current_scream_idx < _scream_players.size():
-			var p := _scream_players[_current_scream_idx]
-			if p:
-				p.stop()
+	_end_scream()
 	_current_scream_idx = -1
 
 	if _active_player:
@@ -691,12 +761,10 @@ func _physics_process(delta: float):
 		velocity.x = move_toward(velocity.x, 0.0, grav * delta * 2.0)
 		velocity.z = move_toward(velocity.z, 0.0, grav * delta * 2.0)
 		_scream_elapsed += delta
-		if _scream_elapsed >= scream_duration - SCREAM_FADE_DURATION and _current_scream_idx >= 0:
-			var p := _scream_players[_current_scream_idx]
-			if p and p.playing:
-				p.volume_db = move_toward(p.volume_db, -80.0, (80.0 / SCREAM_FADE_DURATION) * delta)
 		if _scream_elapsed >= scream_duration:
-			_end_scream()
+			# Resume normal AI at the same time as before, but let the audio
+			# finish independently instead of hard-stopping it here.
+			_scream_active = false
 	elif current_state == State.IDLE and _wander_pause_active:
 		velocity.x = move_toward(velocity.x, 0.0, grav * delta * 2.0)
 		velocity.z = move_toward(velocity.z, 0.0, grav * delta * 2.0)
@@ -780,7 +848,7 @@ func _move_along_path():
 		to_target.y = 0.0
 
 	var dir := to_target.normalized()
-	var speed := (wander_speed if current_state == State.IDLE else hunt_speed) * debug_speed_scale  # DEBUG_HOOK
+	var speed := wander_speed if current_state == State.IDLE else hunt_speed
 	velocity.x = dir.x * speed
 	velocity.z = dir.z * speed
 

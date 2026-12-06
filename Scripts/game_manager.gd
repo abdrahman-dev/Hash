@@ -46,7 +46,6 @@ func _ready():
 	call_deferred("_wire_monster")
 	call_deferred("_update_lives_ui")
 	call_deferred("_update_book_ui")
-	add_child(preload("res://Scripts/debug_menu.gd").new() as Node)  # DEBUG_HOOK
 
 
 # Holds a black cover over the freshly loaded world until the maze and the

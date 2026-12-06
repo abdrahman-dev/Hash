@@ -33,6 +33,13 @@ const LOOK_PITCH_LIMIT_DEG: float = 80.0
 @export var footstep_pitch_run: float = 1.05
 @export var footstep_blend_speed: float = 200.0
 
+# Wooden-floor footsteps in the Mary corridor: same player and mechanics,
+# played faster. The pitch shifter keeps the speed-up from raising the pitch.
+@export var wood_step_speed: float = 1.25
+
+const WOOD_FOOTSTEP_SOUND := preload("res://Sounds/remnant_wood_steps.mp3")
+const WOOD_STEPS_BUS := "WoodSteps"
+
 @export var breath_volume_idle: float = -28.0
 @export var breath_volume_run: float = -18.0
 @export var breath_pitch_idle: float = 0.97
@@ -58,6 +65,9 @@ const LOOK_PITCH_LIMIT_DEG: float = 80.0
 @export var recovery_off_time: float = 15.0
 @export var min_brightness: float = 0.35
 @export var base_dim_amount: float = 0.15
+# 0 = brand new, 1 = dead. Applied only on a fresh run, never on the Mary
+# puzzle, ending or menu scene reloads.
+@export var starting_wear: float = 0.45
 
 # --- humanizing movement feel ---
 @export var lean_angle: float = 2.2        # degrees of camera roll while strafing
@@ -70,6 +80,13 @@ var current_stamina: float = 100.0
 var camera_pivot: Node3D
 var camera: Camera3D
 var footstep_player: AudioStreamPlayer3D
+var _default_footstep_stream: AudioStream
+var _wood_footstep_stream: AudioStream
+var _original_footstep_bus: StringName = "Master"
+var _wood_footsteps_active: bool = false
+var _wood_bus_idx: int = -1
+var _wood_pitch_effect: AudioEffectPitchShift
+var _wood_pitch_fx_idx: int = -1
 var breath_audio: AudioStreamPlayer3D
 var flashlight: SpotLight3D
 var flashlight_audio: AudioStreamPlayer
@@ -113,6 +130,12 @@ var _flashlight_quiet_click: bool = false
 var _flashlight_warning_time: float = 0.0
 var _flashlight_warning_shown: bool = false
 
+# Shared centered message (flashlight warning, Mary table hint, ...). Only one
+# message is shown at a time; a new one replaces the old one.
+var _message_anchor: Control
+var _message_label: Label
+var _message_tween: Tween
+
 var interact_prompt: Label
 var interact_note: Node3D = null
 var _reading_ui: Control = null
@@ -142,7 +165,6 @@ const MARY_ENDING_SCENE := "res://Scenes/ending.tscn"
 const MARY_ENDING_MUSIC_SCRIPT := preload("res://Scripts/mary_ending_music.gd")
 const DOOR_SOUND_PATHS := [
 	"res://Sounds/Door/CreakDoor.mp3",
-	"res://Sounds/door_open.mp3",
 ]
 
 var _pivot_initial_pos: Vector3
@@ -221,6 +243,12 @@ func _ready():
 	_fov_default = camera.fov
 	_spawn_transform = global_transform
 	_was_on_floor = is_on_floor()
+	_default_footstep_stream = footstep_player.stream
+	_original_footstep_bus = footstep_player.bus
+	var wood := WOOD_FOOTSTEP_SOUND.duplicate() as AudioStreamMP3
+	if wood:
+		wood.loop = true
+	_wood_footstep_stream = wood
 	footstep_player.volume_db = footstep_volume_idle
 	footstep_player.play()
 	breath_audio.play()
@@ -236,6 +264,8 @@ func _ready():
 	if flashlight_audio:
 		_flashlight_audio_base_volume = flashlight_audio.volume_db
 		flashlight_audio.finished.connect(_on_flashlight_audio_finished)
+	if GameState.consume_fresh_run():
+		_apply_starting_wear()
 	_reset_mary_puzzle_state()
 
 
@@ -594,6 +624,7 @@ func _open_mary_ui() -> void:
 	_ensure_mary_ui()
 	if _mary_ui == null:
 		return
+	clear_message()
 	_mary_ui_open = true
 	# The paper and its CanvasLayer must keep processing while the tree is paused.
 	if is_instance_valid(_mary_ui_canvas):
@@ -629,6 +660,7 @@ func _ensure_mary_ui() -> void:
 func _on_mary_name_correct() -> void:
 	if _mary_puzzle_finished:
 		return
+	clear_message()
 	_mark_mary_ui_closed()
 	_mary_puzzle_finished = true
 	get_tree().paused = false
@@ -869,6 +901,7 @@ func _small_camera_shake() -> void:
 func _die_from_mary_failure() -> void:
 	if _death_active:
 		return
+	clear_message()
 	_control_locked = true
 	_play_cut_sound()
 	_flash_blood_vignette()
@@ -991,52 +1024,74 @@ func _flashlight_warning_blocked() -> bool:
 
 
 func _show_flashlight_warning() -> void:
+	show_message("The batteries are growing weak.\nI should turn it off for a while.")
+	# Reuse the existing quiet flashlight click; _play_flicker_click() restores
+	# the normal click volume when it finishes.
+	_play_flicker_click()
+
+
+# Centered fading message over the HUD. Shared by the flashlight warning and
+# the Mary table hint; a new message replaces the previous one.
+func show_message(text: String, fade_in: float = 0.5, hold: float = 3.5, fade_out: float = 1.0) -> void:
+	clear_message()
 	var gameui := get_node_or_null("GameUI") as CanvasLayer
 	if gameui == null:
 		return
 
-	var anchor := Control.new()
-	anchor.name = "FlashlightWarningAnchor"
-	anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	anchor.anchor_left = 0.5
-	anchor.anchor_top = 0.65
-	anchor.anchor_right = 0.5
-	anchor.anchor_bottom = 0.65
-	anchor.offset_left = -320.0
-	anchor.offset_top = -30.0
-	anchor.offset_right = 320.0
-	anchor.offset_bottom = 30.0
-	gameui.add_child(anchor)
+	_message_anchor = Control.new()
+	_message_anchor.name = "MessageAnchor"
+	_message_anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_message_anchor.anchor_left = 0.5
+	_message_anchor.anchor_top = 0.65
+	_message_anchor.anchor_right = 0.5
+	_message_anchor.anchor_bottom = 0.65
+	_message_anchor.offset_left = -320.0
+	_message_anchor.offset_top = -30.0
+	_message_anchor.offset_right = 320.0
+	_message_anchor.offset_bottom = 30.0
+	gameui.add_child(_message_anchor)
 
 	var center := CenterContainer.new()
-	center.name = "FlashlightWarningCenter"
+	center.name = "MessageCenter"
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	anchor.add_child(center)
+	_message_anchor.add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-	var label := Label.new()
-	label.name = "FlashlightWarning"
-	label.text = "The batteries are growing weak.\nI should turn it off for a while."
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	label.add_theme_font_override("font", preload("res://Fonts/IMFellEnglish-Regular.ttf"))
-	label.add_theme_font_size_override("font_size", 24)
-	label.add_theme_color_override("font_color", Color(0.62, 0.62, 0.62))
-	label.modulate.a = 0.0
-	center.add_child(label)
+	_message_label = Label.new()
+	_message_label.name = "MessageLabel"
+	_message_label.text = text
+	_message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_message_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_message_label.add_theme_font_override("font", preload("res://Fonts/IMFellEnglish-Regular.ttf"))
+	_message_label.add_theme_font_size_override("font_size", 24)
+	_message_label.add_theme_color_override("font_color", Color(0.62, 0.62, 0.62))
+	_message_label.modulate.a = 0.0
+	center.add_child(_message_label)
 
-	var tw := create_tween()
-	tw.tween_property(label, "modulate:a", 1.0, 0.5)
-	tw.tween_interval(3.5)
-	tw.tween_property(label, "modulate:a", 0.0, 1.0)
-	tw.tween_callback(func():
-		if is_instance_valid(anchor):
-			anchor.queue_free()
-	)
+	_message_tween = create_tween()
+	_message_tween.tween_property(_message_label, "modulate:a", 1.0, maxf(fade_in, 0.0))
+	_message_tween.tween_interval(maxf(hold, 0.0))
+	_message_tween.tween_property(_message_label, "modulate:a", 0.0, maxf(fade_out, 0.0))
+	_message_tween.tween_callback(_on_message_tween_finished)
 
-	# Reuse the existing quiet flashlight click; _play_flicker_click() restores
-	# the normal click volume when it finishes.
-	_play_flicker_click()
+
+func _on_message_tween_finished() -> void:
+	_message_tween = null
+	if is_instance_valid(_message_anchor):
+		_message_anchor.queue_free()
+	_message_anchor = null
+	_message_label = null
+
+
+# Removes the current message immediately (Mary UI, pause menu, death, ending).
+func clear_message() -> void:
+	if _message_tween and _message_tween.is_valid():
+		_message_tween.kill()
+	_message_tween = null
+	if is_instance_valid(_message_anchor):
+		_message_anchor.queue_free()
+	_message_anchor = null
+	_message_label = null
 
 
 # Resting brightness dims from 100% to (1 - base_dim_amount) over the first
@@ -1087,6 +1142,39 @@ func _smooth_flashlight_energy(delta: float):
 func _update_flashlight_range():
 	var wear := clampf(_flashlight_usage_time / maxf(flicker_max_time, 0.001), 0.0, 1.0)
 	flashlight.spot_range = _flashlight_base_range * lerpf(1.0, 1.0 - FLICKER_RANGE_DIM, wear)
+
+
+# Seeds the existing wear model so a fresh run starts half broken instead of
+# new. Offsetting the usage timer keeps the original dimming, flicker stages,
+# click sound, warning timer and recovery behavior intact. Repair/battery
+# recovery still resets usage to 0, the game's original minimum, not here.
+func _apply_starting_wear() -> void:
+	if flashlight == null:
+		return
+	var wear := clampf(starting_wear, 0.0, 1.0)
+	if wear <= 0.0:
+		return
+
+	_flashlight_usage_time = wear * maxf(flicker_max_time, 0.001)
+	_flashlight_off_time = 0.0
+	_flashlight_recovery_pending = false
+	_flashlight_recovery_time_left = 0.0
+	_flashlight_flicker_started = false
+	_flicker_event_active = false
+	_flicker_steps_remaining = 0
+	_flicker_step_time = 0.0
+	_flicker_step_is_dip = false
+	_flicker_clicked_this_event = false
+	_flicker_next_time = 0.0
+
+	# Start at the worn brightness immediately so the first frame already looks
+	# unstable; the normal fade logic takes over from here.
+	_flashlight_target_energy = _get_flashlight_rest_energy()
+	_flashlight_current_energy = _flashlight_target_energy
+	_flashlight_fade_target = _flashlight_target_energy
+	_flashlight_fade_speed = 0.0
+	flashlight.light_energy = _flashlight_current_energy
+	_update_flashlight_range()
 
 
 func _update_flicker_events(delta: float):
@@ -1339,6 +1427,81 @@ func _update_lean(input_dir: Vector2, delta: float):
 	camera_pivot.rotation.z = _lean_current
 
 
+# Wooden footsteps: same stream swap, plus a dedicated bus that plays the loop
+# faster without raising its pitch. The sound file and the sand steps are untouched.
+func use_wood_footsteps() -> void:
+	if footstep_player == null:
+		return
+	_set_footstep_stream(_wood_footstep_stream)
+	if _wood_footsteps_active:
+		return
+	_ensure_wood_steps_bus()
+	if _wood_bus_idx < 0:
+		return
+	_wood_footsteps_active = true
+	footstep_player.bus = WOOD_STEPS_BUS
+	_set_wood_effects_enabled(true)
+
+
+func use_default_footsteps() -> void:
+	_set_footstep_stream(_default_footstep_stream)
+	if not _wood_footsteps_active:
+		return
+	_wood_footsteps_active = false
+	if footstep_player:
+		footstep_player.bus = _original_footstep_bus
+		# Undo the wood speed multiplier; the normal blend takes over again.
+		if wood_step_speed > 0.0:
+			footstep_player.pitch_scale /= wood_step_speed
+	if _wood_bus_idx >= 0:
+		_set_wood_effects_enabled(false)
+
+
+func _set_footstep_stream(stream: AudioStream) -> void:
+	if footstep_player == null or stream == null:
+		return
+	if footstep_player.stream == stream:
+		return
+	footstep_player.stream = stream
+	# Assigning a stream stops the player; resume it so the loop continues.
+	if not footstep_player.playing:
+		footstep_player.play()
+
+
+# Creates (or reuses) the WoodSteps bus with the pitch shifter that keeps the
+# faster loop from sounding higher. The bus is only fed by the footstep player.
+func _ensure_wood_steps_bus() -> void:
+	var idx := AudioServer.get_bus_index(WOOD_STEPS_BUS)
+	if idx < 0:
+		AudioServer.add_bus()
+		idx = AudioServer.bus_count - 1
+		AudioServer.set_bus_name(idx, WOOD_STEPS_BUS)
+		AudioServer.set_bus_send(idx, "Master")
+	_wood_bus_idx = idx
+
+	_wood_pitch_effect = null
+	_wood_pitch_fx_idx = -1
+	for i in AudioServer.get_bus_effect_count(idx):
+		var fx := AudioServer.get_bus_effect(idx, i)
+		if fx is AudioEffectPitchShift:
+			_wood_pitch_effect = fx as AudioEffectPitchShift
+			_wood_pitch_fx_idx = i
+			break
+
+	if _wood_pitch_effect == null:
+		_wood_pitch_effect = AudioEffectPitchShift.new()
+		AudioServer.add_bus_effect(idx, _wood_pitch_effect)
+		_wood_pitch_fx_idx = AudioServer.get_bus_effect_count(idx) - 1
+
+	_wood_pitch_effect.pitch_scale = 1.0
+
+
+func _set_wood_effects_enabled(enabled: bool) -> void:
+	if _wood_bus_idx < 0 or _wood_pitch_fx_idx < 0:
+		return
+	AudioServer.set_bus_effect_enabled(_wood_bus_idx, _wood_pitch_fx_idx, enabled)
+
+
 # Smoothly adjusts footstep volume and pitch based on movement speed.
 func _update_footsteps(h_speed: float, delta: float):
 	var target_vol: float = footstep_volume_idle
@@ -1352,8 +1515,13 @@ func _update_footsteps(h_speed: float, delta: float):
 			target_vol = lerp(footstep_volume_walk, footstep_volume_run, t)
 		var blend: float = clamp(h_speed / run_speed, 0.0, 1.0)
 		target_pitch = lerp(footstep_pitch_idle, footstep_pitch_run, blend)
+	if _wood_footsteps_active:
+		target_pitch *= wood_step_speed
 	footstep_player.volume_db = move_toward(footstep_player.volume_db, target_vol, footstep_blend_speed * delta)
 	footstep_player.pitch_scale = move_toward(footstep_player.pitch_scale, target_pitch, footstep_blend_speed * delta)
+	if _wood_footsteps_active and _wood_pitch_effect:
+		# Invert the playback pitch so the faster loop keeps its original tone.
+		_wood_pitch_effect.pitch_scale = 1.0 / maxf(footstep_player.pitch_scale, 0.01)
 
 
 # Smoothly adjusts breathing volume and pitch via smoothed intensity.
@@ -1463,6 +1631,7 @@ func begin_death_sequence(kill_dir: Vector3 = Vector3.FORWARD) -> DeathCam:
 
 	_control_locked = true
 	_death_active = true
+	clear_message()
 
 	# chase_ended has already dropped the heartbeat target, but the player stops
 	# ticking its audio updates while _death_active is set. Stop it outright so
@@ -1523,6 +1692,7 @@ func respawn():
 	_flashlight_on = true
 	if flashlight:
 		flashlight.visible = true
+	_apply_starting_wear()
 
 	_bob_time = 0.0
 	_bob_weight = 0.0

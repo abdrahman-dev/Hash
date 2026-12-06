@@ -49,8 +49,6 @@ func start_music() -> void:
 	fade_gain_db = SILENT_GAIN_DB
 	_apply_volume()
 	play()
-	# MARY_MUSIC_DEBUG
-	print("MARY_MUSIC_DEBUG at play(): playing=%s volume_db=%.2f gain=%.2f" % [playing, volume_db, fade_gain_db])
 	_fade_to(0.0, FADE_IN_TIME).tween_callback(_on_fade_in_done)
 
 
@@ -106,8 +104,6 @@ func _fade_to(target_gain_db: float, duration: float) -> Tween:
 
 func _on_fade_in_done() -> void:
 	_apply_volume()
-	# MARY_MUSIC_DEBUG
-	print("MARY_MUSIC_DEBUG fade-in done: playing=%s volume_db=%.2f gain=%.2f" % [playing, volume_db, fade_gain_db])
 
 
 func _finish_stop() -> void:

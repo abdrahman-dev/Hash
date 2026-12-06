@@ -83,6 +83,7 @@ func _on_menu_button_pressed(button: Button):
 
 
 func _start_new_game():
+	GameState.mark_fresh_run()
 	for button in _buttons:
 		button.disabled = true
 	if _music:

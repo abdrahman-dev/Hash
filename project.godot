@@ -10,9 +10,10 @@ config_version=5
 
 [application]
 
-config/name="Remnant"
+config/name="REMNANT"
 config/version="1.2.0"
 run/main_scene="uid://cdrdpgwoo6nuv"
+config/icon="res://shaders/icon.png"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 
 [autoload]
@@ -21,7 +22,8 @@ GameState="*res://Scripts/game_state.gd"
 
 [display]
 
-window/size/mode=3
+window/size/viewport_width=1280
+window/size/viewport_height=720
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 

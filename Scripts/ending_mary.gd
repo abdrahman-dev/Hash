@@ -18,6 +18,15 @@ const FONT_SIZE := 36
 const TYPING_VOLUME_DB := -12.0
 const TYPING_SKIP_CHARS := " .,!?;:'\"()[]{}<>-_—…"
 
+# Hint shown once when the player first gets close to the table with the
+# paper and the knife. The area is created in code around the table.
+@export var table_hint_text: String = "Use the knife. Then write her name."
+@export var table_hint_area_size: Vector3 = Vector3(6.0, 3.0, 6.0)
+@export var table_hint_area_offset: Vector3 = Vector3(0.0, 1.0, 0.0)
+@export var table_hint_fade_in: float = 0.4
+@export var table_hint_hold: float = 4.0
+@export var table_hint_fade_out: float = 0.6
+
 
 enum Phase { CAMERA_RISE, TYPING, LINE_FADE, DONE }
 
@@ -38,6 +47,10 @@ var _char_index := 0
 var _char_timer := 0.0
 var _hold_timer := 0.0
 var _normal_pivot_rotation: Vector3
+
+var _table_hint_area: Area3D
+var _table_hint_shown := false
+var _player_in_table_hint := false
 
 
 func _ready():
@@ -123,6 +136,18 @@ func _ready():
 		.set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_SINE)
 	_camera_tween.finished.connect(_on_camera_rise_done)
 
+	_setup_table_hint()
+
+	# The Mary corridor has a wooden floor: same footsteps, different stream.
+	if _player.has_method("use_wood_footsteps"):
+		_player.call("use_wood_footsteps")
+
+
+# Restores the maze footsteps when the corridor is left or restarted.
+func _exit_tree():
+	if _player and is_instance_valid(_player) and _player.has_method("use_default_footsteps"):
+		_player.call("use_default_footsteps")
+
 
 func _on_camera_rise_done():
 	if _camera_tween:
@@ -149,6 +174,8 @@ func _show_current_line():
 
 
 func _process(delta: float):
+	if _player_in_table_hint and not _table_hint_shown:
+		_try_show_table_hint()
 	match _phase:
 		Phase.TYPING:
 			_process_typing(delta)
@@ -202,6 +229,79 @@ func _on_line_fade_done():
 	else:
 		_phase = Phase.TYPING
 		_show_current_line()
+
+
+# ---------------------------------------------------------------------------
+# Table hint
+# ---------------------------------------------------------------------------
+
+# Area3D around the table with the paper and the knife, created in code so the
+# size and offset stay tunable from the Inspector.
+func _setup_table_hint() -> void:
+	var table := get_node_or_null("EndingProps/Table") as Node3D
+	if table == null:
+		push_warning("ending_mary: Table not found - table hint disabled")
+		return
+
+	_table_hint_area = Area3D.new()
+	_table_hint_area.name = "TableHintArea"
+	_table_hint_area.position = table_hint_area_offset
+	_table_hint_area.monitoring = true
+	_table_hint_area.body_entered.connect(_on_table_hint_body_entered)
+	_table_hint_area.body_exited.connect(_on_table_hint_body_exited)
+
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = table_hint_area_size
+	shape.shape = box
+	_table_hint_area.add_child(shape)
+
+	table.add_child(_table_hint_area)
+
+
+func _on_table_hint_body_entered(body: Node3D) -> void:
+	if not body.is_in_group("player"):
+		return
+	_player_in_table_hint = true
+	_try_show_table_hint()
+
+
+func _on_table_hint_body_exited(body: Node3D) -> void:
+	if body.is_in_group("player"):
+		_player_in_table_hint = false
+
+
+# Once per attempt. If a blocker is active on entry (paper, pause, ending,
+# death), the hint waits and appears when the player is free again.
+func _try_show_table_hint() -> void:
+	if _table_hint_shown or not _player_in_table_hint:
+		return
+	if _table_hint_blocked():
+		return
+	_table_hint_shown = true
+	if _player and _player.has_method("show_message"):
+		_player.call("show_message", table_hint_text,
+			table_hint_fade_in, table_hint_hold, table_hint_fade_out)
+
+
+func _table_hint_blocked() -> bool:
+	if _player == null:
+		return true
+	if _phase != Phase.DONE:
+		return true
+	if bool(_player.get("_mary_ui_open")):
+		return true
+	if bool(_player.get("_death_active")):
+		return true
+	if bool(_player.get("_mary_puzzle_finished")):
+		return true
+	var tree := get_tree()
+	if tree == null or tree.paused:
+		return true
+	var pause_menu := _player.get_node_or_null("PauseLayer/PauseMenu") as CanvasItem
+	if pause_menu != null and pause_menu.visible:
+		return true
+	return false
 
 
 func _hide_game_ui():

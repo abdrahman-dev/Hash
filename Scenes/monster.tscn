@@ -1109,11 +1109,23 @@ max_distance = 200.0
 
 [node name="Scream1" type="AudioStreamPlayer3D" parent="ScreamVoice" unique_id=1231362981]
 stream = ExtResource("3_cyu0s")
+attenuation_model = 0
+unit_size = 20.0
+max_distance = 200.0
+max_db = 3.0
 
 [node name="Scream2" type="AudioStreamPlayer3D" parent="ScreamVoice" unique_id=1827377319]
 stream = ExtResource("4_6ks7b")
+attenuation_model = 0
+unit_size = 20.0
+max_distance = 200.0
+max_db = 3.0
 
 [node name="Scream3" type="AudioStreamPlayer3D" parent="ScreamVoice" unique_id=1548990796]
 stream = ExtResource("5_bua6k")
+attenuation_model = 0
+unit_size = 20.0
+max_distance = 200.0
+max_db = 3.0
 
 

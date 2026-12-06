@@ -13,3 +13,19 @@ var mouse_sensitivity: float = 1.0
 var camera_smoothing: float = 0.0
 
 var music_volume: float = -14.0
+
+# Set only by New Game so the next player scene starts with a worn flashlight.
+# Scene reloads for the Mary puzzle, the ending and returning to the menu do
+# not set it, so starting wear is never reapplied to an existing run.
+var fresh_run_pending: bool = false
+
+
+func mark_fresh_run() -> void:
+	fresh_run_pending = true
+
+
+func consume_fresh_run() -> bool:
+	if not fresh_run_pending:
+		return false
+	fresh_run_pending = false
+	return true

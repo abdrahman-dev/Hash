@@ -136,6 +136,9 @@ func _open_menu():
 	_open = true
 	visible = true
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	var player := get_tree().get_first_node_in_group("player")
+	if player and player.has_method("clear_message"):
+		player.call("clear_message")
 	get_tree().paused = true
 
 
