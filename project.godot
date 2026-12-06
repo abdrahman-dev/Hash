@@ -14,7 +14,7 @@ config/name="REMNANT"
 config/version="1.2.0"
 run/main_scene="uid://cdrdpgwoo6nuv"
 config/features=PackedStringArray("4.7", "GL Compatibility")
-config/icon="uid://b1bwjjvadsbbg"
+config/icon="uid://da3622nud6xt4"
 
 [autoload]
 
