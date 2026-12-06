@@ -68,6 +68,8 @@ const WOOD_STEPS_BUS := "WoodSteps"
 # 0 = brand new, 1 = dead. Applied only on a fresh run, never on the Mary
 # puzzle, ending or menu scene reloads.
 @export var starting_wear: float = 0.45
+# When false, the old fade/typewriter behavior is used unchanged.
+@export var use_ticktone_dialogue: bool = true
 
 # --- humanizing movement feel ---
 @export var lean_angle: float = 2.2        # degrees of camera roll while strafing
@@ -132,9 +134,12 @@ var _flashlight_warning_shown: bool = false
 
 # Shared centered message (flashlight warning, Mary table hint, ...). Only one
 # message is shown at a time; a new one replaces the old one.
+const DialogueTyperScript := preload("res://Scripts/dialogue_typer.gd")
+
 var _message_anchor: Control
 var _message_label: Label
 var _message_tween: Tween
+var _message_typer: DialogueTyperScript
 
 var interact_prompt: Label
 var interact_note: Node3D = null
@@ -1068,8 +1073,40 @@ func show_message(text: String, fade_in: float = 0.5, hold: float = 3.5, fade_ou
 	_message_label.modulate.a = 0.0
 	center.add_child(_message_label)
 
+	if use_ticktone_dialogue and _start_typed_message(text, fade_in, hold, fade_out):
+		return
+
 	_message_tween = create_tween()
 	_message_tween.tween_property(_message_label, "modulate:a", 1.0, maxf(fade_in, 0.0))
+	_message_tween.tween_interval(maxf(hold, 0.0))
+	_message_tween.tween_property(_message_label, "modulate:a", 0.0, maxf(fade_out, 0.0))
+	_message_tween.tween_callback(_on_message_tween_finished)
+
+
+# Typed variant: the label fills in with the Ticktone clip, then keeps the
+# original hold and fade timings counted from the last character.
+func _start_typed_message(text: String, fade_in: float, hold: float, fade_out: float) -> bool:
+	if _message_label == null:
+		return false
+	var typer := DialogueTyperScript.new()
+	add_child(typer)
+	var bus := &"Master"
+	typer.setup(_message_label, bus, -12.0)
+	if not typer.start(text, fade_in):
+		typer.queue_free()
+		return false
+	_message_typer = typer
+	typer.finished.connect(_on_message_typed.bind(hold, fade_out), CONNECT_ONE_SHOT)
+	return true
+
+
+func _on_message_typed(hold: float, fade_out: float) -> void:
+	if _message_typer and is_instance_valid(_message_typer):
+		_message_typer.queue_free()
+	_message_typer = null
+	if _message_label == null:
+		return
+	_message_tween = create_tween()
 	_message_tween.tween_interval(maxf(hold, 0.0))
 	_message_tween.tween_property(_message_label, "modulate:a", 0.0, maxf(fade_out, 0.0))
 	_message_tween.tween_callback(_on_message_tween_finished)
@@ -1085,6 +1122,10 @@ func _on_message_tween_finished() -> void:
 
 # Removes the current message immediately (Mary UI, pause menu, death, ending).
 func clear_message() -> void:
+	if _message_typer and is_instance_valid(_message_typer):
+		_message_typer.stop(true)
+		_message_typer.queue_free()
+	_message_typer = null
 	if _message_tween and _message_tween.is_valid():
 		_message_tween.kill()
 	_message_tween = null

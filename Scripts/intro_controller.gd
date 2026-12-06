@@ -55,6 +55,14 @@ var _char_timer := 0.0
 var _hold_timer := 0.0
 var _hint_timer := 0.0
 
+# Audio-synced typing (Ticktone). Falls back to the original char timer when
+# disabled, when the data is missing, or when the player turned it off.
+const DialogueTyperScript := preload("res://Scripts/dialogue_typer.gd")
+
+var _typer: DialogueTyperScript
+var _use_typer := false
+var _typer_line_active := false
+
 
 func _ready():
 	_player = get_parent() as CharacterBody3D
@@ -65,6 +73,7 @@ func _ready():
 	if _typing:
 		_typing.volume_db = TYPING_VOLUME_DB
 		_disable_stream_loop(_typing)
+	_use_typer = _ticktone_enabled()
 	_gameui = _player.get_node_or_null("GameUI") as CanvasLayer
 	_build_label()
 
@@ -187,12 +196,28 @@ func _begin_text():
 	_char_index = 0
 	_char_timer = 0.0
 	_hold_timer = 0.0
+	_typer_line_active = false
 	if _label:
 		_label.text = ""
 		_label.visible = false
+	if _use_typer and _label:
+		_typer = DialogueTyperScript.new()
+		add_child(_typer)
+		var bus: StringName = _typing.bus if _typing else &"Master"
+		_typer.setup(_label, bus, TYPING_VOLUME_DB)
+
+
+func _ticktone_enabled() -> bool:
+	if _player == null:
+		return true
+	var value = _player.get("use_ticktone_dialogue")
+	return true if value == null else bool(value)
 
 
 func _process_typing(delta: float):
+	if _use_typer:
+		_process_typing_audio(delta)
+		return
 	if _line_index >= LINES.size():
 		return
 	if _char_index == 0:
@@ -219,7 +244,40 @@ func _process_typing(delta: float):
 				_finish_text()
 
 
+func _process_typing_audio(delta: float):
+	if _typer == null or _label == null:
+		_use_typer = false
+		return
+	if _typer.is_running():
+		return
+	if _typer_line_active:
+		_typer_line_active = false
+		_hold_timer = LINE_HOLD
+	if _hold_timer > 0.0:
+		_hold_timer -= delta
+		if _hold_timer > 0.0:
+			return
+		_line_index += 1
+		if _line_index >= LINES.size():
+			_finish_text()
+			return
+	_start_typer_line()
+
+
+func _start_typer_line():
+	if _line_index >= LINES.size() or _typer == null:
+		return
+	var line := LINES[_line_index]
+	_label.visible = true
+	if not _typer.start(line, float(line.length()) * CHAR_DELAY):
+		_use_typer = false
+		return
+	_typer_line_active = true
+
+
 func _finish_text():
+	if _typer:
+		_typer.stop(true)
 	if _typing and _typing.playing:
 		_typing.stop()
 	if _label:
@@ -245,6 +303,8 @@ func _show_hint():
 
 func _finish_intro():
 	_phase = Phase.DONE
+	if _typer:
+		_typer.stop(true)
 	if _typing and _typing.stream and _typing.playing:
 		_typing.stop()
 	if _label:
