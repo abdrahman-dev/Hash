@@ -312,6 +312,8 @@ func _finish_intro():
 		_label.queue_free()
 	if _player:
 		_player.set("_control_locked", false)
+	# The run timer starts counting only now that the player has control.
+	GameState.start_run_timer()
 	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 	queue_free()
 

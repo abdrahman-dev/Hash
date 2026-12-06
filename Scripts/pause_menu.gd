@@ -13,6 +13,8 @@ var _open: bool = false
 
 var _sensitivity_slider: HSlider
 var _smoothing_slider: HSlider
+var _windowed_button: Button
+var _fullscreen_button: Button
 
 
 func _ready():
@@ -193,6 +195,10 @@ func _show_settings():
 
 	vbox.add_child(_make_title_label("SETTINGS", 28))
 
+	vbox.add_child(_make_title_label("DISPLAY MODE", 20))
+	vbox.add_child(_make_display_mode_row())
+	GameState.display_mode_changed.connect(_on_display_mode_changed)
+
 	var slider_label := _make_title_label("MOUSE SENSITIVITY", 20)
 	vbox.add_child(slider_label)
 
@@ -232,6 +238,8 @@ func _show_settings():
 	vbox.add_child(music_slider)
 
 	vbox.add_child(_make_menu_button("BACK", func():
+		if GameState.display_mode_changed.is_connected(_on_display_mode_changed):
+			GameState.display_mode_changed.disconnect(_on_display_mode_changed)
 		_busy = false
 		if is_instance_valid(layer):
 			layer.queue_free()
@@ -239,18 +247,68 @@ func _show_settings():
 
 
 func _on_sensitivity_changed(value: float):
-	GameState.mouse_sensitivity = value
+	GameState.set_mouse_sensitivity(value)
 
 
 func _on_camera_smoothing_changed(value: float):
-	GameState.camera_smoothing = value
+	GameState.set_camera_smoothing(value)
 
 
 func _on_music_volume_changed(value: float) -> void:
-	GameState.music_volume = value
+	GameState.set_music_volume(value)
 	for node in get_tree().get_nodes_in_group("bg_music"):
 		if node is AudioStreamPlayer:
 			node.volume_db = value
+
+
+# Two focusable buttons matching the settings sliders' look. The selected mode
+# is highlighted and F11 keeps this row in sync through GameState.
+func _make_display_mode_row() -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.name = "DisplayModeRow"
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 12)
+	_windowed_button = _make_display_button("WINDOWED", GameState.DisplayMode.WINDOWED)
+	_fullscreen_button = _make_display_button("FULLSCREEN", GameState.DisplayMode.FULLSCREEN)
+	row.add_child(_windowed_button)
+	row.add_child(_fullscreen_button)
+	_refresh_display_buttons()
+	return row
+
+
+func _make_display_button(text: String, mode: int) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.custom_minimum_size = Vector2(150, 0)
+	button.focus_mode = Control.FOCUS_ALL
+	button.add_theme_font_override("font", MENU_FONT)
+	button.add_theme_font_size_override("font_size", 20)
+
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = DEFAULT_BG
+	normal.set_corner_radius_all(4)
+	var hover := StyleBoxFlat.new()
+	hover.bg_color = HOVER_BG
+	hover.set_corner_radius_all(4)
+	button.add_theme_stylebox_override("normal", normal)
+	button.add_theme_stylebox_override("hover", hover)
+	button.add_theme_stylebox_override("pressed", StyleBoxEmpty.new())
+	button.add_theme_stylebox_override("focus", hover)
+	button.pressed.connect(func(): GameState.set_display_mode(mode))
+	return button
+
+
+func _refresh_display_buttons() -> void:
+	if not is_instance_valid(_windowed_button) or not is_instance_valid(_fullscreen_button):
+		return
+	_windowed_button.add_theme_color_override("font_color",
+		SELECTED_COLOR if GameState.display_mode == GameState.DisplayMode.WINDOWED else FONT_COLOR)
+	_fullscreen_button.add_theme_color_override("font_color",
+		SELECTED_COLOR if GameState.display_mode == GameState.DisplayMode.FULLSCREEN else FONT_COLOR)
+
+
+func _on_display_mode_changed(_mode: int) -> void:
+	_refresh_display_buttons()
 
 
 func _back_to_main_menu():

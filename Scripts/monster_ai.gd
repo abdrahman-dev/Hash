@@ -397,7 +397,7 @@ func _pick_wander_target() -> Vector2i:
 	for id in visited:
 		var d := visited[id] as int
 		if d >= 6:
-			var cell := Vector2i(id % _grid_width, id / _grid_width)
+			var cell := Vector2i(id % _grid_width, int(id / float(_grid_width)))
 			if cell != _last_wander_target:
 				candidates.append(id)
 
@@ -414,7 +414,7 @@ func _pick_wander_target() -> Vector2i:
 		candidates = conn.duplicate()
 
 	var chosen_id := candidates[randi() % candidates.size()]
-	_last_wander_target = Vector2i(chosen_id % _grid_width, chosen_id / _grid_width)
+	_last_wander_target = Vector2i(chosen_id % _grid_width, int(chosen_id / float(_grid_width)))
 	return _last_wander_target
 
 
@@ -730,7 +730,7 @@ func _recalculate_path():
 	_path.clear()
 	for id in id_path:
 		var cx := id % _grid_width
-		var cy := id / _grid_width
+		var cy := int(id / float(_grid_width))
 		var cell_local: Vector3 = _maze_gen.cell_to_world_position(Vector2i(cx, cy))
 		_path.append(_maze_gen.to_global(cell_local))
 

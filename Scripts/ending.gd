@@ -14,6 +14,12 @@ const LINE_HOLD := 2.5
 const SCREAM_VOLUME_DB := -5.0
 const WIFY_VOLUME_DB := 2.0
 
+const TIME_FONT_SIZE := 22
+const TIME_ACCENT := Color(0.9, 0.85, 0.5)
+const TIME_MARGIN_TOP := 24.0
+const TIME_FADE_DELAY := 0.4
+const TIME_FADE_DURATION := 1.0
+
 @onready var _fade: ColorRect = $Fade
 @onready var _label: Label = $Label
 @onready var _screams: Array[AudioStreamPlayer] = [$Scream1, $Scream2, $Scream3]
@@ -26,7 +32,51 @@ func _ready():
 	_label.add_theme_color_override("font_color", TEXT_COLOR)
 	for scream in _screams:
 		scream.volume_db = SCREAM_VOLUME_DB
+	_show_run_summary()
 	_run_sequence()
+
+
+# Small top-of-screen run time, independent of the existing ending sequence.
+func _show_run_summary() -> void:
+	var run_seconds := GameState.run_time_seconds
+	var is_new_best := GameState.record_best_time(run_seconds)
+	var best := GameState.best_time_seconds
+	if best < 0.0:
+		best = run_seconds
+
+	var box := VBoxContainer.new()
+	box.name = "RunTimeBox"
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.alignment = BoxContainer.ALIGNMENT_BEGIN
+	box.add_theme_constant_override("separation", 2)
+	box.anchor_left = 0.5
+	box.anchor_right = 0.5
+	box.offset_left = -300.0
+	box.offset_right = 300.0
+	box.offset_top = TIME_MARGIN_TOP
+	box.offset_bottom = TIME_MARGIN_TOP + 120.0
+	add_child(box)
+
+	box.add_child(_make_time_label("TIME %s" % GameState.format_time(run_seconds), TEXT_COLOR))
+	box.add_child(_make_time_label("BEST %s" % GameState.format_time(best), TEXT_COLOR))
+	if is_new_best:
+		box.add_child(_make_time_label("NEW BEST", TIME_ACCENT))
+
+	box.modulate.a = 0.0
+	var tw := create_tween()
+	tw.tween_interval(TIME_FADE_DELAY)
+	tw.tween_property(box, "modulate:a", 1.0, TIME_FADE_DURATION)
+
+
+func _make_time_label(text: String, color: Color) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.add_theme_font_override("font", FONT)
+	label.add_theme_font_size_override("font_size", TIME_FONT_SIZE)
+	label.add_theme_color_override("font_color", color)
+	return label
 
 func _run_sequence() -> void:
 	for node in get_tree().get_nodes_in_group("bg_music"):

@@ -511,7 +511,6 @@ func _spawn_altar():
 		return
 	var dist_from_spawn := _multi_source_bfs([_spawn_cell])
 	var preferred: Array[Vector2i] = []
-	var valid: Array[Vector2i] = []
 	var farthest: Vector2i = _spawn_cell
 	var farthest_d := -1
 	for y in range(grid_height):
@@ -524,7 +523,6 @@ func _spawn_altar():
 			var d: int = dist_from_spawn[y][x]
 			if d < 2:
 				continue
-			valid.append(cell)
 			if d >= altar_min_graph_distance:
 				preferred.append(cell)
 			if d > farthest_d:

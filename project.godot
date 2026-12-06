@@ -13,8 +13,8 @@ config_version=5
 config/name="REMNANT"
 config/version="1.2.0"
 run/main_scene="uid://cdrdpgwoo6nuv"
-config/icon="res://shaders/icon.png"
 config/features=PackedStringArray("4.7", "GL Compatibility")
+config/icon="uid://b1bwjjvadsbbg"
 
 [autoload]
 
@@ -24,6 +24,7 @@ GameState="*res://Scripts/game_state.gd"
 
 window/size/viewport_width=1280
 window/size/viewport_height=720
+window/size/mode=3
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 

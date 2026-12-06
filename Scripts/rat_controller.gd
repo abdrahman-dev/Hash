@@ -224,7 +224,7 @@ func _pick_wander_destination():
 	var candidates: Array[Vector2i] = []
 
 	for id in _astar.get_point_ids():
-		var cell := Vector2i(id % _grid_width, id / _grid_width)
+		var cell := Vector2i(id % _grid_width, int(id / float(_grid_width)))
 
 		if cell == current_cell or cell == _last_cell:
 			continue
@@ -259,7 +259,7 @@ func _pick_escape_destination():
 	var candidates: Array[Vector2i] = []
 
 	for id in _astar.get_point_ids():
-		var cell := Vector2i(id % _grid_width, id / _grid_width)
+		var cell := Vector2i(id % _grid_width, int(id / float(_grid_width)))
 
 		if cell == current_cell or cell == _last_cell:
 			continue
@@ -296,7 +296,7 @@ func _farthest_cell(current_cell: Vector2i) -> Vector2i:
 	var best_dist := -1
 
 	for id in _astar.get_point_ids():
-		var cell := Vector2i(id % _grid_width, id / _grid_width)
+		var cell := Vector2i(id % _grid_width, int(id / float(_grid_width)))
 		var d := _manhattan(cell, current_cell)
 
 		if d > best_dist:
@@ -322,7 +322,7 @@ func _build_path(to_cell: Vector2i):
 
 	for id in _astar.get_id_path(from_id, to_id):
 		var cx := id % _grid_width
-		var cy := id / _grid_width
+		var cy := int(id / float(_grid_width))
 		var cell_local: Vector3 = _maze_gen.cell_to_world_position(Vector2i(cx, cy))
 		_path.append(_maze_gen.to_global(cell_local))
 

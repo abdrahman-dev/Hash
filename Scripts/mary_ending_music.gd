@@ -29,13 +29,13 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	bus = "Master"
 
-	var stream := load(TRACK_PATH) as AudioStreamOggVorbis
-	if stream == null:
+	var track := load(TRACK_PATH) as AudioStreamOggVorbis
+	if track == null:
 		push_error("MaryEndingMusic: failed to load %s" % TRACK_PATH)
 		return
 	# Same pattern as the working dread loop: set loop before assigning/playing.
-	stream.loop = true
-	self.stream = stream
+	track.loop = true
+	self.stream = track
 
 	fade_gain_db = SILENT_GAIN_DB
 	_apply_volume()

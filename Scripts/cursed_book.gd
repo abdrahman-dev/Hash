@@ -1,5 +1,8 @@
 extends Area3D
 
+# Never scale an Area3D to exactly zero: Jolt rejects a singular basis. This is
+# visually indistinguishable from zero.
+const COLLECTED_SCALE := Vector3(0.001, 0.001, 0.001)
 
 var _collected: bool = false
 
@@ -44,7 +47,7 @@ func _play_collect_animation():
 		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 	tween.tween_property(self, "rotation:y", rotation.y + deg_to_rad(720), 0.8)\
 		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	tween.tween_property(self, "scale", Vector3.ZERO, 0.8)\
+	tween.tween_property(self, "scale", COLLECTED_SCALE, 0.8)\
 		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
 
 	var light := $OmniLight3D as OmniLight3D

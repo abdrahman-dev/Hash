@@ -284,6 +284,15 @@ func _setup_table_hint() -> void:
 	if table == null:
 		push_warning("ending_mary: Table not found - table hint disabled")
 		return
+	# A singular parent basis would hand Jolt an invalid Area3D transform.
+	if absf(table.global_transform.basis.determinant()) < 0.0001:
+		push_warning("ending_mary: Table transform is singular - table hint disabled")
+		return
+	var safe_size := Vector3(
+		maxf(table_hint_area_size.x, 0.01),
+		maxf(table_hint_area_size.y, 0.01),
+		maxf(table_hint_area_size.z, 0.01)
+	)
 
 	_table_hint_area = Area3D.new()
 	_table_hint_area.name = "TableHintArea"
@@ -294,7 +303,7 @@ func _setup_table_hint() -> void:
 
 	var shape := CollisionShape3D.new()
 	var box := BoxShape3D.new()
-	box.size = table_hint_area_size
+	box.size = safe_size
 	shape.shape = box
 	_table_hint_area.add_child(shape)
 

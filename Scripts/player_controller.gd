@@ -59,7 +59,7 @@ const WOOD_STEPS_BUS := "WoodSteps"
 @export var damage_effect_duration: float = 0.4
 
 # --- flashlight wear ---
-@export var warning_time: float = 100.0
+@export var warning_time: float = 80.0
 @export var flicker_start_time: float = 120.0
 @export var flicker_max_time: float = 320.0
 @export var recovery_off_time: float = 15.0
@@ -665,6 +665,8 @@ func _ensure_mary_ui() -> void:
 func _on_mary_name_correct() -> void:
 	if _mary_puzzle_finished:
 		return
+	# The puzzle is solved: the ending begins and the run time is final.
+	GameState.stop_run_timer()
 	clear_message()
 	_mark_mary_ui_closed()
 	_mary_puzzle_finished = true
@@ -830,7 +832,7 @@ func _mark_mary_ui_closed() -> void:
 
 func _restore_mary_canvas_mode() -> void:
 	if is_instance_valid(_mary_ui_canvas):
-		_mary_ui_canvas.process_mode = _mary_ui_canvas_mode
+		_mary_ui_canvas.process_mode = _mary_ui_canvas_mode as Node.ProcessMode
 	_mary_ui_canvas = null
 	_mary_ui_canvas_mode = Node.PROCESS_MODE_INHERIT
 
@@ -1489,6 +1491,10 @@ func use_default_footsteps() -> void:
 	if not _wood_footsteps_active:
 		return
 	_wood_footsteps_active = false
+	# On scene exit there is no tree left to route audio in; the stream above
+	# is all that can be restored safely.
+	if not is_inside_tree() or is_queued_for_deletion():
+		return
 	if footstep_player:
 		footstep_player.bus = _original_footstep_bus
 		# Undo the wood speed multiplier; the normal blend takes over again.
@@ -1504,6 +1510,10 @@ func _set_footstep_stream(stream: AudioStream) -> void:
 	if footstep_player.stream == stream:
 		return
 	footstep_player.stream = stream
+	# Leaving the Mary corridor can happen during scene teardown; playing then
+	# is invalid. Only resume the loop while the player is still in the tree.
+	if not is_inside_tree() or is_queued_for_deletion():
+		return
 	# Assigning a stream stops the player; resume it so the loop continues.
 	if not footstep_player.playing:
 		footstep_player.play()
@@ -1836,11 +1846,11 @@ func _discover_scare_players():
 		_scare_tiers.append(_scare_tier_of(child.name))
 
 
-func _scare_tier_of(name: String) -> int:
-	var i := name.length() - 1
-	while i >= 0 and name[i].is_valid_int():
+func _scare_tier_of(tier_name: String) -> int:
+	var i := tier_name.length() - 1
+	while i >= 0 and tier_name[i].is_valid_int():
 		i -= 1
-	var digits := name.substr(i + 1)
+	var digits := tier_name.substr(i + 1)
 	if digits.is_empty():
 		return 1
 	return digits.to_int()

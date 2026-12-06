@@ -35,6 +35,8 @@ var _settings_overlay: Control
 var _credits_overlay: Control
 var _sensitivity_slider: HSlider
 var _smoothing_slider: HSlider
+var _windowed_button: Button
+var _fullscreen_button: Button
 var _music: AudioStreamPlayer
 
 var _fade_layer: CanvasLayer
@@ -57,6 +59,7 @@ func _ready():
 	await get_tree().process_frame
 	$CanvasLayer.add_child(_build_settings_overlay())
 	$CanvasLayer.add_child(_build_credits_overlay())
+	GameState.display_mode_changed.connect(_on_display_mode_changed)
 	for button in _buttons:
 		button.mouse_entered.connect(_on_button_mouse_entered.bind(button))
 		button.mouse_exited.connect(_on_button_mouse_exited.bind(button))
@@ -83,6 +86,8 @@ func _on_menu_button_pressed(button: Button):
 
 
 func _start_new_game():
+	GameState.lives = GameState.max_lives
+	GameState.reset_run_timer()
 	GameState.mark_fresh_run()
 	for button in _buttons:
 		button.disabled = true
@@ -178,15 +183,15 @@ func _on_button_mouse_exited(button: Button):
 
 
 func _on_sensitivity_changed(value: float):
-	GameState.mouse_sensitivity = value
+	GameState.set_mouse_sensitivity(value)
 
 
 func _on_camera_smoothing_changed(value: float):
-	GameState.camera_smoothing = value
+	GameState.set_camera_smoothing(value)
 
 
 func _on_music_volume_changed(value: float) -> void:
-	GameState.music_volume = value
+	GameState.set_music_volume(value)
 	if _music:
 		_music.volume_db = value
 
@@ -224,6 +229,11 @@ func _build_settings_overlay() -> Control:
 	panel.add_child(vbox)
 
 	vbox.add_child(_make_title_label("SETTINGS"))
+
+	var display_label := _make_title_label("DISPLAY MODE")
+	display_label.add_theme_font_size_override("font_size", 20)
+	vbox.add_child(display_label)
+	vbox.add_child(_make_display_mode_row())
 
 	var slider_label := _make_title_label("MOUSE SENSITIVITY")
 	slider_label.add_theme_font_size_override("font_size", 20)
@@ -268,6 +278,57 @@ func _build_settings_overlay() -> Control:
 
 	vbox.add_child(_make_back_button("SettingsBack", _hide_settings))
 	return overlay
+
+
+# Two focusable buttons matching the settings sliders' look. The selected mode
+# is highlighted; F11 keeps both menus in sync through GameState.
+func _make_display_mode_row() -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.name = "DisplayModeRow"
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 12)
+	_windowed_button = _make_display_button("WINDOWED", GameState.DisplayMode.WINDOWED)
+	_fullscreen_button = _make_display_button("FULLSCREEN", GameState.DisplayMode.FULLSCREEN)
+	row.add_child(_windowed_button)
+	row.add_child(_fullscreen_button)
+	_refresh_display_buttons()
+	return row
+
+
+func _make_display_button(text: String, mode: int) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.custom_minimum_size = Vector2(150, 0)
+	button.focus_mode = Control.FOCUS_ALL
+	button.add_theme_font_override("font", MENU_FONT)
+	button.add_theme_font_size_override("font_size", 20)
+
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = DEFAULT_BG
+	normal.set_corner_radius_all(4)
+	var hover := StyleBoxFlat.new()
+	hover.bg_color = HOVER_BG
+	hover.set_corner_radius_all(4)
+	button.add_theme_stylebox_override("normal", normal)
+	button.add_theme_stylebox_override("hover", hover)
+	button.add_theme_stylebox_override("pressed", StyleBoxEmpty.new())
+	button.add_theme_stylebox_override("focus", hover)
+	button.pressed.connect(func(): GameState.set_display_mode(mode))
+	return button
+
+
+func _refresh_display_buttons() -> void:
+	if not is_instance_valid(_windowed_button) or not is_instance_valid(_fullscreen_button):
+		return
+	var selected := Color(0.9, 0.85, 0.5)
+	_windowed_button.add_theme_color_override("font_color",
+		selected if GameState.display_mode == GameState.DisplayMode.WINDOWED else FONT_COLOR)
+	_fullscreen_button.add_theme_color_override("font_color",
+		selected if GameState.display_mode == GameState.DisplayMode.FULLSCREEN else FONT_COLOR)
+
+
+func _on_display_mode_changed(_mode: int) -> void:
+	_refresh_display_buttons()
 
 
 func _build_credits_overlay() -> Control:
