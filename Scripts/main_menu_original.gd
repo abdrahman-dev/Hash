@@ -6,6 +6,7 @@ const PANEL_BG := Color(0.05, 0.05, 0.05, 0.85)
 const FONT_COLOR := Color(0.85, 0.85, 0.85, 1)
 
 const MENU_FONT = preload("res://Fonts/IMFellEnglish-Regular.ttf")
+const SceneCoverScript := preload("res://Scripts/scene_cover.gd")
 
 const CREDITS_LINES := [
 	"REMNANT",
@@ -55,10 +56,11 @@ func _ready():
 	_music.bus = "Master"
 	_music.add_to_group("bg_music")
 	add_child(_music)
-	_music.play()
+	_start_menu_music()
 	await get_tree().process_frame
 	$CanvasLayer.add_child(_build_settings_overlay())
 	$CanvasLayer.add_child(_build_credits_overlay())
+	_add_copyright_label()
 	GameState.display_mode_changed.connect(_on_display_mode_changed)
 	for button in _buttons:
 		button.mouse_entered.connect(_on_button_mouse_entered.bind(button))
@@ -174,6 +176,29 @@ func _await_loaded_scene() -> PackedScene:
 	return null
 
 
+# Small, low-contrast line in the bottom corner; version comes from the
+# project setting so there is one source of truth.
+func _add_copyright_label() -> void:
+	var version := str(ProjectSettings.get_setting("application/config/version", ""))
+	var label := Label.new()
+	label.name = "CopyrightLabel"
+	label.text = "© 2026 Dimlit Games. All rights reserved.  v%s" % version
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	label.add_theme_font_override("font", MENU_FONT)
+	label.add_theme_font_size_override("font_size", 13)
+	label.add_theme_color_override("font_color", Color(0.6, 0.6, 0.6, 0.55))
+	label.anchor_left = 1.0
+	label.anchor_top = 1.0
+	label.anchor_right = 1.0
+	label.anchor_bottom = 1.0
+	label.offset_left = -560.0
+	label.offset_top = -30.0
+	label.offset_right = -14.0
+	label.offset_bottom = -10.0
+	$CanvasLayer.add_child(label)
+
+
 func _on_button_mouse_entered(button: Button):
 	button.get_theme_stylebox("normal").bg_color = HOVER_BG
 
@@ -214,6 +239,16 @@ func _hide_settings():
 
 func _hide_credits():
 	_credits_overlay.visible = false
+
+
+# Music starts only once the launch splash's black cover begins fading out,
+# so it is never heard from behind a black screen.
+func _start_menu_music() -> void:
+	var cover_fade := SceneCoverScript.wait_for_fade()
+	if cover_fade.get_object() != null:
+		await cover_fade
+	if _music:
+		_music.play()
 
 
 func _build_settings_overlay() -> Control:

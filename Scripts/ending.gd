@@ -8,6 +8,7 @@ const LINES := [
 
 const FONT = preload("res://Fonts/IMFellEnglish-Regular.ttf")
 const WIFY_AUDIO = preload("res://Sounds/wify/wify.mp3")
+const CreditsScript := preload("res://Scripts/credits.gd")
 const TEXT_COLOR := Color(0.85, 0.85, 0.85, 1.0)
 const FADE_DURATION := 0.4
 const LINE_HOLD := 2.5
@@ -23,6 +24,10 @@ const TIME_FADE_DURATION := 1.0
 @onready var _fade: ColorRect = $Fade
 @onready var _label: Label = $Label
 @onready var _screams: Array[AudioStreamPlayer] = [$Scream1, $Scream2, $Scream3]
+
+# Ending music fade started near the end of the credits (never twice).
+var _music_fade: Signal = Signal()
+var _music_fade_started := false
 
 func _ready():
 	_fade.color = Color(0, 0, 0, 1.0)
@@ -101,12 +106,33 @@ func _run_sequence() -> void:
 	await wify.finished
 
 	await get_tree().create_timer(1.5).timeout
-	# Music continues through the ending, then fades out just before the menu.
-	var music_fade := _fade_out_mary_ending_music(2.0)
+	# Credits keep the ending music playing; its fade starts near their end.
+	await _run_credits()
 	await _fade_to_black(1.0)
-	await music_fade
+	if _music_fade.get_object() != null:
+		await _music_fade
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	get_tree().change_scene_to_file("res://Scenes/MainManu(original).tscn")
+
+
+func _run_credits() -> void:
+	var credits := CreditsScript.new()
+	add_child(credits)
+	credits.near_end.connect(_on_credits_near_end)
+	await credits.finished
+	if not _music_fade_started:
+		_start_ending_music_fade()
+
+
+func _on_credits_near_end() -> void:
+	_start_ending_music_fade()
+
+
+func _start_ending_music_fade() -> void:
+	if _music_fade_started:
+		return
+	_music_fade_started = true
+	_music_fade = _fade_out_mary_ending_music(2.0)
 
 func _show_line(line: String) -> Signal:
 	_label.text = line

@@ -20,7 +20,11 @@ extends Node3D
 @export var altar_min_graph_distance := 8
 
 @export var book_min_graph_dist: int = 4
-@export var book_max_graph_dist: int = 12
+# Every book after the first must be within this path distance of another
+# book or of the start, so the last one is never in the most remote corner.
+@export var book_max_graph_dist: int = 18
+# Small chance to let a book sit in a dead end instead of always avoiding it.
+@export var book_dead_end_chance: float = 0.05
 
 @export var note_scene: PackedScene
 @export var note_count: int = 4
@@ -448,29 +452,124 @@ func graph_distance_between(a: Vector2i, b: Vector2i) -> int:
 	return dist[b.y][b.x]
 
 
+# Books stay spread out and random, but no two are closer than
+# book_min_graph_dist and every book after the first is within
+# book_max_graph_dist of another book or of the start. Constraints relax in
+# steps instead of ever failing, and every chosen cell is verified reachable.
 func _select_book_cells() -> Array[Vector2i]:
+	var selected: Array[Vector2i] = []
+	if bone_count <= 0:
+		return selected
+
 	var dist_from_spawn := _multi_source_bfs([_spawn_cell])
 	var candidates: Array[Vector2i] = []
 	for y in range(grid_height):
 		for x in range(grid_width):
 			var cell := Vector2i(x, y)
+			if cell == _spawn_cell:
+				continue
 			if dist_from_spawn[y][x] < 0:
 				continue
-			if cell != _spawn_cell:
-				candidates.append(cell)
+			candidates.append(cell)
+	if candidates.is_empty():
+		return selected
 
-	var selected: Array[Vector2i] = []
-	var seeds: Array[Vector2i] = [_spawn_cell]
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
 
-	for i in range(bone_count):
-		if candidates.is_empty():
-			break
-		var best := _farthest_cell_from_set(candidates, seeds)
-		selected.append(best)
-		seeds.append(best)
-		candidates.erase(best)
+	var min_dist := maxi(book_min_graph_dist, 1)
+	var max_dist := maxi(book_max_graph_dist, min_dist)
+
+	# First book: random, at least min_dist away from the start.
+	var first_pool: Array[Vector2i] = []
+	for cell in candidates:
+		if dist_from_spawn[cell.y][cell.x] >= min_dist:
+			first_pool.append(cell)
+	if first_pool.is_empty():
+		first_pool = candidates.duplicate()
+	var first_open: Array[Vector2i] = []
+	for cell in first_pool:
+		if not _is_dead_end_cell(cell):
+			first_open.append(cell)
+	if not first_open.is_empty() and rng.randf() >= book_dead_end_chance:
+		first_pool = first_open
+	selected.append(first_pool[rng.randi_range(0, first_pool.size() - 1)])
+
+	var relax := 0
+	while selected.size() < bone_count:
+		var pick := _pick_book_candidate(candidates, selected, dist_from_spawn,
+			min_dist, max_dist, relax, rng)
+		if pick.x < 0:
+			relax += 1
+			if relax > 4:
+				break
+			continue
+		selected.append(pick)
+		# Try the strict constraints again for the next book.
+		relax = 0
+
+	# Final validation: drop anything unreachable from the player start.
+	var reachable := _multi_source_bfs([_spawn_cell])
+	for i in range(selected.size() - 1, -1, -1):
+		var cell := selected[i]
+		if reachable[cell.y][cell.x] < 0:
+			selected.remove_at(i)
 
 	return selected
+
+
+func _pick_book_candidate(candidates: Array[Vector2i], selected: Array[Vector2i],
+		dist_from_spawn: Array, min_dist: int, max_dist: int, relax: int,
+		rng: RandomNumberGenerator) -> Vector2i:
+	var dist_to_books := _multi_source_bfs(selected)
+	var effective_min := min_dist
+	var effective_max := max_dist
+	var allow_dead_end := false
+	if relax == 1:
+		allow_dead_end = true
+	elif relax == 2:
+		allow_dead_end = true
+		effective_min = maxi(1, int(min_dist / 2.0))
+	elif relax == 3:
+		allow_dead_end = true
+		effective_min = 1
+		effective_max = maxi(max_dist + 4, int(max_dist * 1.5))
+	elif relax >= 4:
+		allow_dead_end = true
+		effective_min = 1
+		effective_max = 1000000
+
+	# Small chance to let dead ends compete with the preferred cells.
+	if not allow_dead_end and rng.randf() < book_dead_end_chance:
+		allow_dead_end = true
+
+	var allowed: Array[Vector2i] = []
+	var preferred: Array[Vector2i] = []
+	for cell in candidates:
+		if selected.has(cell):
+			continue
+		var d_books: int = dist_to_books[cell.y][cell.x]
+		var d_start: int = dist_from_spawn[cell.y][cell.x]
+		if d_books < effective_min:
+			continue
+		if mini(d_books, d_start) > effective_max:
+			continue
+		allowed.append(cell)
+		if not allow_dead_end and not _is_dead_end_cell(cell):
+			preferred.append(cell)
+
+	var pool := preferred if not preferred.is_empty() else allowed
+	if pool.is_empty():
+		return Vector2i(-1, -1)
+	return pool[rng.randi_range(0, pool.size() - 1)]
+
+
+func _is_dead_end_cell(cell: Vector2i) -> bool:
+	var walls := 0
+	for dir in ["N", "S", "E", "W"]:
+		if _grid[cell.y][cell.x][dir]:
+			walls += 1
+	return walls >= 3
 
 
 func _spawn_bones():
