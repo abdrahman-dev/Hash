@@ -11,9 +11,11 @@ config_version=5
 [application]
 
 config/name="REMNANT"
-config/version="1.2.0"
-run/main_scene="uid://cdrdpgwoo6nuv"
+config/version="1.0.0"
+run/main_scene="res://Scenes/splash.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
+boot_splash/bg_color=Color(0, 0, 0, 1)
+boot_splash/show_image=false
 config/icon="uid://da3622nud6xt4"
 
 [autoload]
